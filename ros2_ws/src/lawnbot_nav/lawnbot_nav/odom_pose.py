@@ -19,16 +19,22 @@ DEFAULT_TOPIC = 'odometry/global'
 class OdomPose:
     """Guarda el ultimo Odometry; get() lo devuelve como Pose si esta en los frames esperados y no es viejo."""
 
-    def __init__(self, node, topic: str, frame_id: str, base_frame: str):
+    def __init__(self, node, topic: str, frame_id: str, base_frame: str, subscribe: bool = True):
+        """subscribe=False: la suscripcion la maneja otro (p. ej. ActiveResources con sub_args())."""
         self._node = node
         self._frames = (frame_id, base_frame)
         self._msg = None
         self._warned_frames = None
         self.topic = topic
-        node.create_subscription(Odometry, topic, self._on_msg, qos_profile_sensor_data)
+        if subscribe:
+            node.create_subscription(Odometry, topic, self.on_msg, qos_profile_sensor_data)
 
-    def _on_msg(self, msg):
+    def on_msg(self, msg):
         self._msg = msg
+
+    def sub_args(self):
+        """(tipo, topic, callback, qos) para crear la suscripcion afuera."""
+        return Odometry, self.topic, self.on_msg, qos_profile_sensor_data
 
     def get(self, pose_timeout: float):
         """Pose de base_frame en frame_id, o None si no llego, viene en otros frames o es mas vieja que pose_timeout.

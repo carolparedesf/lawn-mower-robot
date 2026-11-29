@@ -474,7 +474,10 @@ def run_coverage():
     robot_node = make(FakeRobot, frame_id='map', cmd_topic='cmd_vel_waypoint', x=0.5, y=0.5, yaw=0.0, tau=0.1)
     f = make(WaypointFollower, **fol)
     c = make(CoverageParallel, **cov)
-    fake_tick, f_tick = robot_node.timer(0.02), f.timer(0.05)
+    fake_tick = robot_node.timer(0.02)
+    f_tick = lambda: f.timer(0.05)() if f.res.running else None   # noqa: E731  (timer solo con el modo vigente)
+    check(f.odom_pose is not None and f.tf_buffer is None,
+          'waypoint_follower (config map) lee la pose de /odometry/global, sin TF')
     c_maintain = c.timer(1.0)
     cmd_cb = robot_node.subs['cmd_vel_waypoint']
     fence_pub = lambda pts: c.subs['geofence/polygon'](_polygon(pts))   # noqa: E731
@@ -500,6 +503,10 @@ def run_coverage():
             set_mode(state['mode'])
             c_maintain()                                  # timer de 1 Hz del generador
         fake_tick()
+        if 'odometry/global' in f.subs:                   # config map: pose de /odometry/global (fake_robot en map)
+            robot_node.publish_odom()
+            f.subs['odometry/global'](robot_node.pubs['odometry/global'].last)
+        f.subs['geofence/inside'](R.Bool(True))           # geofence_node lo publica a 10 Hz
         pub = f.pubs['cmd_vel_waypoint']
         n0 = len(pub.sent)
         f_tick()
@@ -2372,6 +2379,125 @@ def run_imu_watchdog():
     check('imu:imu_lost' in [m.data for m in late.pubs['nav/alert_in'].sent], 'un IMU que nunca publica tambien da imu_lost')
 
 
+def run_follower_map():
+    print('\n[23] waypoint_follower con config map (nav.launch.py): auto-inicio, recursos, reintentos y giro sin recortes')
+    import yaml
+    from lawnbot_nav.fake_robot import FakeRobot
+    from lawnbot_nav.potential_field_logic import PFCore
+    from lawnbot_nav.safety_logic import SafetyParams, SafetyState, apply_safety
+    from lawnbot_nav.waypoint_follower import WaypointFollower
+    cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
+    params = yaml.safe_load(open(os.path.join(cfg_dir, 'waypoint_follower_map.yaml')))['waypoint_follower']['ros__parameters']
+    check(params['max_angular'] >= 1.0 and params['min_turn'] >= 0.9 and params['goal_tolerance'] == 0.30,
+          'config map: giro en el lugar 0,9-1,0 rad/s y llegada a 0,30 m')
+    launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
+    check("executable='waypoint_follower'" in launch and "cfg('waypoint_follower_map.yaml')" in launch
+          and "DeclareLaunchArgument('use_waypoint_follower', default_value='true')" in launch
+          and "IfCondition(LaunchConfiguration('use_waypoint_follower'))" in launch,
+          'nav.launch.py lanza waypoint_follower con config map (use_waypoint_follower:=false lo apaga)')
+
+    # Cadena de giro: 1,0 rad/s no lo recorta ni potential_field (sin obstaculos) ni safety_gate
+    gate_cfg = yaml.safe_load(open(os.path.join(cfg_dir, 'safety_gate.yaml')))['safety_gate']['ros__parameters']
+    gp_ = SafetyParams(max_linear=gate_cfg['max_linear'], max_angular=gate_cfg['max_angular'])
+    for w in (0.9, 1.0, -1.0, 1.4):
+        v_out, w_out, _ = apply_safety(0.0, w, SafetyState(sonar_ranges=[1.5, 1.5, 1.5]), gp_)
+        check(w_out == w, f'   safety_gate deja pasar w={w} rad/s (tope {gate_cfg["max_angular"]})')
+    check(PFCore().update(0.0, (0.0, 1.0), [], None) == (0.0, 1.0), '   potential_field sin obstaculos no recorta 1,0 rad/s')
+
+    def make_pair(x=2.0, y=2.0, deadzone=0.0):
+        robot_node = make(FakeRobot, frame_id='map', cmd_topic='cmd_vel_waypoint', x=x, y=y, yaw=0.0, tau=0.1,
+                          wheel_deadzone=deadzone)
+        f = make(WaypointFollower, **params)
+        return robot_node, f
+
+    def stepper(robot_node, f, mode):
+        fake_tick = robot_node.timer(0.02)
+        cmd_cb = robot_node.subs['cmd_vel_waypoint']
+        state = {'last': -1}
+
+        def step():
+            R.advance(0.02)
+            if int(R.MONO['t']) != state['last']:          # mode_manager a 1 Hz
+                state['last'] = int(R.MONO['t'])
+                f.subs['nav/active_mode'](R.String(mode['name']))
+            fake_tick()
+            robot_node.publish_odom()                      # ekf_global a 10 Hz (aca en cada paso)
+            f.subs['odometry/global'](robot_node.pubs['odometry/global'].last)
+            f.subs['geofence/inside'](R.Bool(True))
+            pub = f.pubs['cmd_vel_waypoint']
+            n0 = len(pub.sent)
+            if f.res.running:
+                f.timer(0.05)()
+            for m in pub.sent[n0:]:
+                cmd_cb(m)
+        return step
+
+    def run(step, seconds):
+        for _ in range(int(round(seconds / 0.02))):
+            step()
+
+    path = [(2.0, 2.0), (6.0, 2.0), (6.0, 2.27), (2.0, 2.27)]
+
+    # Fuera de auto_parallel no recibe pose, /geofence/inside ni corre su timer
+    robot_node, f = make_pair()
+    mode = {'name': 'manual'}
+    f.subs['nav/active_mode'](R.String('manual'))
+    check(not f.res.running and 'odometry/global' not in f.subs and 'geofence/inside' not in f.subs,
+          'en manual: sin pose, sin /geofence/inside y sin timer (CPU)')
+
+    # El nodo arranca con el modo YA en auto_parallel y la ruta latcheada: arranca solo, sin /follower/enable
+    robot_node, f = make_pair()
+    f.subs['geofence/status'](R.String('OK'))
+    f.subs['follower/path'](R.Path('map', path))              # transient_local: llega aunque el nodo arranque tarde
+    mode = {'name': 'auto_parallel'}
+    step = stepper(robot_node, f, mode)
+    run(step, 1.5)
+    check(f.core.state == 'RUNNING', 'nodo que arranca con el modo ya en auto_parallel: arranca solo')
+    check(f.res.running and 'odometry/global' in f.subs, '   y escucha la pose de /odometry/global')
+
+    # Ruta que llega con el modo ya vigente (p. ej. coverage_parallel la regenera): arranca solo
+    robot_node, f = make_pair()
+    f.subs['geofence/status'](R.String('OK'))
+    mode = {'name': 'auto_parallel'}
+    step = stepper(robot_node, f, mode)
+    run(step, 2.0)
+    check(f.core.state == 'IDLE', 'en auto_parallel sin ruta: espera')
+    f.subs['follower/path'](R.Path('map', path))
+    run(step, 1.0)
+    check(f.core.state == 'RUNNING' and f.get_logger().has('ruta nueva en'),
+          'llega la ruta con el modo vigente: auto-inicio sin /follower/enable')
+    t = 0.0
+    while f.core.state == 'RUNNING' and t < 120.0:
+        step()
+        t += 0.02
+    check(f.core.state == 'DONE', f'   y la completa hasta DONE ({t:.0f} s)')
+    run(step, 0.5)
+
+    # Sin avance: reintenta (avisa follower:no_progress_retry) antes de ERROR no_progress
+    robot_node, f = make_pair(deadzone=5.0)                  # ruedas que no se mueven con nada
+    f.subs['geofence/status'](R.String('OK'))
+    f.subs['follower/path'](R.Path('map', [(2.0, 2.0), (6.0, 2.0)]))
+    mode = {'name': 'auto_parallel'}
+    step = stepper(robot_node, f, mode)
+    p = f.core.p
+    run(step, 1.0 + p.progress_timeout + 0.5)
+    alerts = [m.data for m in f.pubs['nav/alert_in'].sent]
+    check(f.core.state == 'RUNNING' and 'follower:no_progress_retry' in alerts,
+          'sin avance por progress_timeout: reintenta y avisa follower:no_progress_retry (robot/status.alert)')
+    check(f.get_logger().has('reintento 1/2', 'WARN'), '   y lo deja en el log')
+    run(step, (p.progress_timeout + p.recovery_time_s) * p.max_recoveries + 1.0)
+    alerts = [m.data for m in f.pubs['nav/alert_in'].sent]
+    check(f.core.state == 'ERROR' and f.core.reason == 'no_progress' and alerts[-1] == 'follower:no_progress',
+          f'agotados los {p.max_recoveries} reintentos: ERROR no_progress')
+    check(f.get_logger().has('reintento 2/2', 'WARN'), '   despues del segundo reintento')
+
+    # Al salir del modo deja de recibir (despues de mandar los ceros)
+    mode['name'] = 'stop'
+    run(step, 1.5)
+    check(not f.res.running and f.pubs['cmd_vel_waypoint'].sent[-1].linear.x == 0.0,
+          'al salir de auto_parallel: ceros y deja de recibir pose / timer')
+
+
 if __name__ == '__main__':
     run_geofence_datum()
     run_geofence_navsat()
@@ -2397,4 +2523,5 @@ if __name__ == '__main__':
     run_geofence_restore_equals_topic()
     run_corner_sonar_angle()
     run_imu_watchdog()
+    run_follower_map()
     print(f"\n{CHECKS['ok']} comprobaciones OK")

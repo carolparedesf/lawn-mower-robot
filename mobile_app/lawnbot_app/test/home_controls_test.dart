@@ -108,6 +108,18 @@ void main() {
     await _unmount(tester);
   });
 
+  testWidgets('status strip shows the GPS indicator from robot/status', (tester) async {
+    await _pump(tester, RobotStatus.fromJson({
+      'mode': 'auto_parallel',
+      'alert': 'none',
+      'position_source': 'fused',
+      'gps': {'mode': 3, 'sats': 9, 'hdop': 1.1, 'eph': 4.2, 'quality': 'good'},
+    }));
+    expect(tester.widget<Text>(find.byKey(const Key('status_gps'))).data, '9 sat ±4 m');
+    expect(tester.widget<Icon>(find.byKey(const Key('gps_icon'))).color, RoboColors.success);
+    await _unmount(tester);
+  });
+
   testWidgets('pink theme: sampled colors and Roboto', (tester) async {
     final theme = roboTheme();
     expect(theme.colorScheme.primary, const Color(0xFFE91D8C));

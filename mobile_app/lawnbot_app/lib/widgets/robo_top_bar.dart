@@ -7,10 +7,11 @@ import '../theme/robo_theme.dart';
 import '../utils/mode_labels.dart';
 import 'alert_banner.dart';
 import 'battery_display.dart';
+import 'gps_indicator.dart';
 
 /// Top bar of the first (pink) version: pink bar with the title, the white
 /// connection chip and the settings gear (it also paints the status-bar area),
-/// then a light-pink strip with the robot's mode and battery, then the alert
+/// then a light-pink strip with the robot's mode, GPS and battery, then the alert
 /// banner when there is one.
 class RoboTopBar extends StatelessWidget {
   final VoidCallback onSettingsTap;
@@ -102,6 +103,7 @@ class RoboTopBar extends StatelessWidget {
                     ],
                   ),
                 ),
+                GpsIndicator(gps: status.gps),
                 Row(
                   children: [
                     Icon(

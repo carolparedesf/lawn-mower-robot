@@ -20,7 +20,8 @@ def _launch(context, *args, **kwargs):
 
 
 def generate_launch_description():
-    # Se lanza junto a nav.launch.py: la salida pasa por twist_mux y safety_gate
+    # Se lanza junto a nav.launch.py: la salida pasa por twist_mux y safety_gate. nav.launch.py ya lanza el
+    # seguidor con config map: para usar este launch, lanzar nav.launch.py con use_waypoint_follower:=false
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('config', default_value='odom', choices=['odom', 'map']),

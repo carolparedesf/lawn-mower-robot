@@ -15,7 +15,7 @@ void main() {
       'estop', 'geofence_breach', 'tf_lost', 'no_progress', 'perimeter_blocked',
       'perimeter_lost', 'perimeter_misconfigured', 'random_blocked',
       'local_minimum', 'geofence_not_ready', 'coverage_error', 'no_pose',
-      'auto_start_timeout', 'obstacle_near', 'imu_lost', 'outside_fence',
+      'auto_start_timeout', 'no_progress_retry', 'obstacle_near', 'imu_lost', 'outside_fence',
       // /robot/events
       'lifted', 'cutting_started', 'navigation_started', 'perimeter_started',
       'low_battery',

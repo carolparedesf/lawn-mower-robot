@@ -16,9 +16,10 @@ ROS -> MQTT:
   robot/position     <- posicion FUSIONADA a 1 Hz: la pose de ekf_global (/odometry/global, map -> base_footprint) pasada
                         a lat/lng con el servicio toLL de navsat_transform, y hdg desde su yaw (fused_position.py). Sin
                         esa pose o sin toLL:
-                        el fix crudo de gpsd (hilo propio, se reconecta cada 2 s) y robot/status.position_source lo avisa
-                        ("fused", "gps_raw" o "none"). Solo en simulacion, con --sim-position o LAWNBOT_SIM_POSITION=1:
+                        el fix crudo de gpsd (stream JSON propio, gpsd_stream.py; se reconecta cada 2 s) y
+                        robot/status.position_source lo avisa ("fused", "gps_raw" o "none"). Solo en simulacion, con --sim-position o LAWNBOT_SIM_POSITION=1:
                         la TF convertida con el datum del geofence_node (sim_position.py); con esa opcion no usa gpsd
+  robot/status.gps   <- {"mode", "sats" (usados), "hdop", "eph" [m], "quality": good/fair/bad} de gpsd (gpsd_stream.py)
   robot/status.estop <- true mientras se recuerde un e-stop: un 'lifted' (/robot/events) o un /estop true, hasta que se
                         publique /estop false (estop_latch.py)
   robot/status.alert <- tambien /robot/events (lifted, low_battery...) por unos segundos si no hay alerta de seguridad
@@ -30,6 +31,7 @@ La navegacion automatica ya no vive aqui: la resuelven mode_manager / twist_mux 
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -44,20 +46,17 @@ from geometry_msgs.msg import Twist
 from sensor_msgs.msg import BatteryState
 from std_msgs.msg import Bool, Float32, String
 import paho.mqtt.client as mqtt
-try:
-    import gpsd
-except ImportError:                                 # en simulacion (portatil) puede no estar instalado
-    gpsd = None
 
 try:
     import fused_position
+    import gpsd_stream
     from actuator_relay import ActuatorRelay, mode_allows_actuators
     from estop_latch import EstopLatch, is_release_command
     from move_mapping import twist_from_dir
     from status_alert import pick_alert
 except ImportError as exc:
     sys.exit(f"bridge.py: falta un modulo auxiliar ({exc}). bridge.py corre desde ~/lawn-mower-robot/bridge/ junto a "
-             "actuator_relay.py, estop_latch.py, fused_position.py, move_mapping.py y status_alert.py: actualizar el repo "
+             "actuator_relay.py, estop_latch.py, fused_position.py, gpsd_stream.py, move_mapping.py y status_alert.py: actualizar el repo "
              "en la Pi (subirpi desde la laptop) y reiniciar bridge.service.")
 
 BROKER = "localhost"
@@ -134,6 +133,7 @@ class RobotBridge(Node):
         self.publish_mode()
 
         self.position = fused_position.PositionSelector()
+        self.gps = gpsd_stream.GpsdState()      # ultimo TPV/SKY de gpsd (hilo gps_loop)
         self.position_source = None             # ultima fuente informada (para loguear solo los cambios)
         self.toll_pending = False               # hay una llamada a toLL sin respuesta
         self.toll_sent = 0.0
@@ -327,6 +327,8 @@ class RobotBridge(Node):
         if self.sim_datum is None:
             # De donde sale robot/position: "fused" (EKF + GPS), "gps_raw" (respaldo, sin pose/toLL) o "none"
             status["position_source"] = self.position.source(now)
+            # Satelites usados, HDOP, eph [m] y calidad (good/fair/bad) para el indicador de la app
+            status["gps"] = self.gps.summary(now, status["position_source"])
         # Estado de los actuadores: "blade"/"trimmer" son lo pedido y aceptado (la app arma su proximo comando a partir
         # de ellos); "*_running" es si el motor esta corriendo de verdad (puede estar apagado por una condicion)
         blade, trimmer, force_cut = self.relay.outputs(self.actuator_mode_ok())
@@ -459,39 +461,48 @@ class RobotBridge(Node):
         self.mqtt.publish("robot/position", json.dumps(position), qos=0)
 
     def gps_loop(self):
-        """Fix crudo de gpsd (respaldo). Si gpsd no esta (arranco antes) o se cae, reintenta cada GPSD_RETRY_S."""
+        """Stream JSON de gpsd (?WATCH, gpsd_stream.py): fix crudo de respaldo y estado del GPS para robot/status.
+
+        Si gpsd no esta (arranco antes) o se cae, reintenta cada GPSD_RETRY_S.
+        """
         warned = False
         while True:
             try:
-                gpsd.connect()
+                with socket.create_connection((gpsd_stream.GPSD_HOST, gpsd_stream.GPSD_PORT),
+                                              timeout=gpsd_stream.SOCKET_TIMEOUT_S) as sock:
+                    sock.settimeout(gpsd_stream.SOCKET_TIMEOUT_S)
+                    sock.sendall(gpsd_stream.WATCH_COMMAND)
+                    self.get_logger().info("Conectado a gpsd")
+                    warned = False
+                    buf = b''
+                    while True:
+                        try:
+                            chunk = sock.recv(4096)
+                        except socket.timeout:
+                            self.diag.set_raw(fused_position.RAW_NO_FIX,
+                                              f"gpsd no manda reportes hace {gpsd_stream.SOCKET_TIMEOUT_S:.0f} s")
+                            continue
+                        if not chunk:
+                            raise ConnectionError("gpsd cerro la conexion")
+                        lines, buf = gpsd_stream.split_lines(buf, chunk)
+                        for line in lines:
+                            self.on_gpsd_line(line, time.monotonic())
             except Exception as exc:
                 self.diag.set_raw(fused_position.RAW_GPSD_DOWN, f"gpsd no disponible ({exc})")
                 if not warned:
                     self.get_logger().warn(f"gpsd no disponible ({exc}); reintento cada {fused_position.GPSD_RETRY_S:.0f} s")
                     warned = True
-                time.sleep(fused_position.GPSD_RETRY_S)
-                continue
-            self.get_logger().info("Conectado a gpsd")
-            warned = False
-            while True:
-                try:
-                    packet = gpsd.get_current()
-                except Exception as exc:
-                    key, text, reconnect = fused_position.classify_gpsd_error(exc)
-                    self.diag.set_raw(key, text)
-                    if reconnect:                       # socket roto o stream desfasado: reconectar
-                        self.get_logger().warn(f"gpsd: {text}; reintento cada {fused_position.GPSD_RETRY_S:.0f} s")
-                        warned = True
-                        break
-                    packet = None
-                if packet is not None:
-                    if packet.mode >= 2 and self.position.on_raw(packet.lat, packet.lon, getattr(packet, 'track', None),
-                                                                 time.monotonic()):
-                        self.diag.set_raw(fused_position.RAW_OK)
-                    else:
-                        self.diag.set_raw(fused_position.RAW_NO_FIX, f"gpsd sin fix (mode {packet.mode})")
-                time.sleep(1)
             time.sleep(fused_position.GPSD_RETRY_S)
+
+    def on_gpsd_line(self, line, now):
+        """Una linea de gpsd: guarda TPV/SKY y, con un TPV con fix, el fix crudo de respaldo."""
+        if self.gps.on_line(line, now) != 'TPV':
+            return
+        fix = self.gps.fix(now)
+        if fix is not None and self.position.on_raw(fix[0], fix[1], fix[2], now):
+            self.diag.set_raw(fused_position.RAW_OK)
+        else:
+            self.diag.set_raw(fused_position.RAW_NO_FIX, f"gpsd sin fix (mode {self.gps.mode(now)})")
 
 
 def _raise_interrupt(signum, frame):
@@ -508,8 +519,6 @@ def main():
             sim_position = sim.parse_options(sys.argv, os.environ)
         except (ImportError, ValueError) as exc:
             sys.exit(f"bridge.py: {exc}")
-    elif gpsd is None:
-        sys.exit("bridge.py: falta el modulo gpsd (pip install gpsd-py3). Para simulacion sin GPS use --sim-position.")
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     signal.signal(signal.SIGTERM, _raise_interrupt)
     bridge = RobotBridge(sim_position)

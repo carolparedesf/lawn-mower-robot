@@ -49,6 +49,9 @@ const Map<String, AlertInfo> _table = {
   // Navigation
   'no_progress': AlertInfo('no_progress',
       'El robot no avanza hacia su destino', AlertSeverity.warning),
+  // Waypoint follower retrying (stronger turn or a short move forward) before giving up with no_progress.
+  'no_progress_retry': AlertInfo('no_progress_retry',
+      'Sin avance: el robot reintenta la maniobra', AlertSeverity.warning),
   'local_minimum': AlertInfo('local_minimum',
       'Atascado entre obstáculos: el robot probará otra maniobra', AlertSeverity.warning),
   'perimeter_blocked': AlertInfo('perimeter_blocked',

@@ -2,8 +2,8 @@ import math
 import random
 import unittest
 
-from lawnbot_nav.pure_pursuit import (DONE, ERROR, IDLE, PAUSED, RUNNING, FollowerParams,
-                                      Pose, WaypointFollowerCore)
+from lawnbot_nav.pure_pursuit import (DONE, ERROR, IDLE, PAUSED, RECOVER_FORWARD, RECOVER_TURN,
+                                      RUNNING, FollowerParams, Pose, WaypointFollowerCore)
 from lawnbot_nav.sim_robot import SimRobot
 
 SQUARE = [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0), (0.0, 0.0)]
@@ -190,16 +190,83 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(core.info['phase'], 'drive')
 
     def test_ruedas_que_no_giran_dan_error_por_falta_de_avance(self):
-        p = FollowerParams(waypoints=SQUARE, progress_timeout=5.0)
+        # Sin reintentos: ERROR a los progress_timeout
+        p = FollowerParams(waypoints=SQUARE, progress_timeout=5.0, max_recoveries=0)
         core, _, t, _ = simulate(p, wheel_deadzone=1.0)
         self.assertEqual((core.state, core.reason), (ERROR, 'no_progress'))
         self.assertAlmostEqual(t, 5.0, delta=0.3)
 
+    def test_reintenta_antes_de_abortar(self):
+        # Ruedas trabadas: 2 reintentos (avanzar un poco) de recovery_time_s y recien despues ERROR
+        p = FollowerParams(waypoints=SQUARE, progress_timeout=5.0, max_recoveries=2, recovery_time_s=2.0)
+        core, _, t, log = simulate(p, wheel_deadzone=1.0)
+        self.assertEqual((core.state, core.reason), (ERROR, 'no_progress'))
+        self.assertAlmostEqual(t, 5.0 + 2.0 + 5.0 + 2.0 + 5.0, delta=0.5)
+        self.assertEqual([e for e in core.events if e[0] == 'recovering'],
+                         [('recovering', 1, RECOVER_FORWARD), ('recovering', 2, RECOVER_FORWARD)])
+        forward = [r for r in log if r[5] == RECOVER_FORWARD]
+        self.assertTrue(forward and all(r[3] == p.recovery_linear and r[4] == 0.0 for r in forward))
+
+    def test_giro_trabado_se_destraba_girando_mas_fuerte(self):
+        # Con 1,0 rad/s la rueda no llega a la zona muerta (0,1775 m/s < 0,2); con 1,4 rad/s si
+        p = FollowerParams(waypoints=[(5.0, 0.0)], relative_to_start=False, max_angular=1.0, min_turn=0.9,
+                           progress_timeout=3.0, recovery_angular=1.4)
+        core, robot, _, log = simulate(p, start=(0.0, 0.0, math.pi / 2), wheel_deadzone=0.2, tmax=60.0)
+        self.assertEqual(core.events[0], ('recovering', 1, RECOVER_TURN))
+        turn = [r for r in log if r[5] == RECOVER_TURN]
+        self.assertTrue(turn and all(abs(r[4]) == 1.4 and r[3] == 0.0 for r in turn))
+        self.assertLess(len(turn) * DT, p.recovery_time_s)           # corta al quedar alineado
+        self.assertLess(abs(robot.yaw), 0.4)
+
     def test_zona_muerta_sin_piso_de_velocidad_se_atasca_cerca_del_objetivo(self):
         p = FollowerParams(waypoints=[(3.0, 0.0)], relative_to_start=False,
-                           progress_timeout=5.0)
+                           progress_timeout=5.0, max_recoveries=0)
         core, _, _, _ = simulate(p, wheel_deadzone=0.08)
         self.assertEqual((core.state, core.reason), (ERROR, 'no_progress'))
+
+    def test_reintento_avanzando_resuelve_la_zona_muerta_cerca_del_objetivo(self):
+        # Cerca del objetivo v baja de la zona muerta; el reintento avanza a recovery_linear (> 0,08)
+        p = FollowerParams(waypoints=[(3.0, 0.0)], relative_to_start=False,
+                           progress_timeout=5.0, recovery_linear=0.1)
+        core, _, _, _ = simulate(p, wheel_deadzone=0.08)
+        self.assertEqual(core.state, DONE)
+        self.assertIn(('recovering', 1, RECOVER_FORWARD), core.events)
+
+
+class ArrivalTests(unittest.TestCase):
+    LINES = [(0.0, 0.0), (4.0, 0.0), (4.0, 0.27), (0.0, 0.27)]     # cambio de linea de 0,27 m (cobertura)
+
+    def test_tolerancia_de_llegada_configurable(self):
+        p = FollowerParams(waypoints=[(3.0, 0.0)], relative_to_start=False, goal_tolerance=0.30)
+        core, robot, _, _ = simulate(p)
+        self.assertEqual(core.state, DONE)
+        self.assertLess(math.dist((robot.x, robot.y), (3.0, 0.0)), 0.30)
+        self.assertGreater(math.dist((robot.x, robot.y), (3.0, 0.0)), 0.2)   # no hace falta llegar a 0,1 m
+
+    def test_cambio_de_linea_corto_no_se_saltea(self):
+        p = FollowerParams(waypoints=self.LINES, relative_to_start=False, goal_tolerance=0.30,
+                           max_angular=1.0, min_turn=0.9)
+        core = WaypointFollowerCore(p)
+        robot = SimRobot(0.0, 0.0, 0.0)
+        core.enable(Pose(0.0, 0.0, 0.0), 0.0)
+        t, reached = 0.0, {}
+        while t < 120.0 and core.state == RUNNING:
+            k = core.k
+            v, w = core.update(Pose(robot.x, robot.y, robot.yaw), t)
+            if core.k != k:
+                reached[k] = (robot.x, robot.y)
+            robot.step(v, w, DT)
+            t += DT
+        self.assertEqual(core.state, DONE)
+        x, y = reached[2]                            # punto (4, 0.27): la vuelta entre lineas
+        self.assertGreater(y, 0.27 * p.pass_fraction - 0.02)
+        self.assertGreater(x, 3.6)
+
+    def test_se_informa_la_tolerancia_de_llegada(self):
+        core = WaypointFollowerCore(FollowerParams(goal_tolerance=0.30))
+        text = core.set_route(self.LINES)
+        self.assertIn('llegada a 0.30 m', text)
+        self.assertAlmostEqual(core.tol, 0.30)
 
     def test_min_linear_y_min_turn_resuelven_la_zona_muerta(self):
         p = FollowerParams(waypoints=SQUARE, min_linear=0.1, min_turn=0.5, progress_timeout=5.0)

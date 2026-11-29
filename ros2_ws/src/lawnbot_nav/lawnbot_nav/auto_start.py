@@ -22,7 +22,8 @@ class AutoStartInputs:
 
 
 class AutoStart:
-    """Se arma al ENTRAR a un modo de `start_modes` (no al arrancar el nodo ya dentro de uno)."""
+    """Se arma al entrar a un modo de `start_modes`, si el nodo arranca con ese modo ya vigente (primer mensaje) y
+    cuando llega una ruta nueva con el modo vigente (on_route). Republicar el mismo modo no rearma."""
 
     def __init__(self, start_modes, timeout_s: float = 30.0):
         self.start_modes = tuple(start_modes)
@@ -37,11 +38,21 @@ class AutoStart:
         if mode not in self.start_modes:
             self.pending = False
             return False
-        if prev is None or prev == mode:     # primer mensaje: solo toma la referencia
+        if prev == mode:                     # el mismo modo republicado (1 Hz): no rearma
             return False
+        self.arm(now)                        # entrada al modo, o el nodo arranco con el modo ya vigente
+        return True
+
+    def on_route(self, mode: Optional[str], now: float) -> bool:
+        """Ruta nueva recibida: arma si `mode` (el vigente) es de arranque automatico."""
+        if mode not in self.start_modes:
+            return False
+        self.arm(now)
+        return True
+
+    def arm(self, now: float) -> None:
         self.pending = True
         self.deadline = now + self.timeout_s
-        return True
 
     def evaluate(self, now: float, i: AutoStartInputs):
         """Devuelve (accion, alerta). Alertas: geofence_not_ready, auto_start_timeout, ..."""

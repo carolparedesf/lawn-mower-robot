@@ -19,6 +19,7 @@ try:
     from actuator_relay import ActuatorRelay
     from estop_latch import EstopLatch
     import fused_position
+    import gpsd_stream
     HAVE_ROS = True
 except (ImportError, SystemExit):
     HAVE_ROS = False
@@ -65,6 +66,7 @@ class EstopFlow(unittest.TestCase):
         fake.motor_cmd = {}
         fake.sim_datum = None
         fake.position = fused_position.PositionSelector()
+        fake.gps = gpsd_stream.GpsdState()
         published = []
         fake.mqtt = SimpleNamespace(publish=lambda topic, payload, **kw: published.append((topic, json.loads(payload))))
         fake.calls, fake.published = calls, published

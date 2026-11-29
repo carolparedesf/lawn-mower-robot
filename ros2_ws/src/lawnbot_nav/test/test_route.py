@@ -79,10 +79,12 @@ class RouteTests(unittest.TestCase):
 
 
 class ToleranceTests(unittest.TestCase):
+    """tol_close: la tolerancia 'cercana' derivada de la ruta (la de llegada es goal_tolerance + pass_fraction)."""
+
     def tol(self, path, **kw):
         core = WaypointFollowerCore(FollowerParams(waypoints=[(0.0, 0.0)], **kw))
         core.set_route(path)
-        return core.tol
+        return core.tol_close
 
     def test_lineas_separadas_027_dan_tolerancia_menor_que_la_fija(self):
         self.assertAlmostEqual(self.tol(zigzag(spacing=0.27)), 0.108)
@@ -100,11 +102,15 @@ class ToleranceTests(unittest.TestCase):
         core = WaypointFollowerCore(FollowerParams(
             waypoints=[(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0), (0.0, 0.0)]))
         core.enable(Pose(0.0, 0.0, 0.0), 0.0)
-        self.assertEqual(core.tol, 0.2)
+        self.assertEqual((core.tol, core.tol_close), (0.2, 0.2))
 
 
 class ZigzagTests(unittest.TestCase):
-    """Lineas paralelas a 0.27 m con la tolerancia por defecto de 0.2 m."""
+    """Lineas paralelas a 0.27 m con la tolerancia por defecto de 0.2 m.
+
+    La llegada es a goal_tolerance, pero en los cambios de linea (tramos cortos) hay que recorrer pass_fraction
+    del tramo: ningun waypoint se saltea y cada extremo queda a menos de goal_tolerance.
+    """
 
     def run_path(self, ratio, sigma, spacing=0.27, rows=6, length=8.0, seed=1):
         path = zigzag(rows, length, spacing)
@@ -135,11 +141,11 @@ class ZigzagTests(unittest.TestCase):
 
     def test_llega_cerca_del_extremo_de_cada_linea(self):
         _, _, miss = self.run_path(0.4, 0.0)
-        self.assertLess(miss, 0.108 + 0.01)
+        self.assertLess(miss, 0.2 + 0.01)
 
     def test_con_ruido_el_corte_de_esquina_sigue_acotado(self):
         _, _, miss = self.run_path(0.4, 0.03)
-        self.assertLess(miss, 0.108 + 0.1)
+        self.assertLess(miss, 0.2 + 0.1)
 
     def test_la_tolerancia_derivada_corta_menos_la_esquina_que_la_fija(self):
         _, _, miss_fixed = self.run_path(1e9, 0.03)        # tolerancia fija 0.2
@@ -149,7 +155,7 @@ class ZigzagTests(unittest.TestCase):
     def test_espaciado_menor_que_la_tolerancia(self):
         core, jumps, miss = self.run_path(0.4, 0.0, spacing=0.15, length=6.0)
         self.assertEqual((core.state, jumps), (DONE, 0))
-        self.assertLess(miss, 0.06 + 0.01)
+        self.assertLess(miss, 0.2 + 0.01)
 
 
 class AutoStartTests(unittest.TestCase):
@@ -165,10 +171,35 @@ class AutoStartTests(unittest.TestCase):
         self.assertTrue(auto.on_mode('auto_parallel', now))
         return auto
 
-    def test_el_primer_mensaje_solo_toma_la_referencia(self):
+    def test_nodo_que_arranca_ya_en_el_modo_se_arma(self):
         auto = AutoStart(['auto_parallel'])
-        self.assertFalse(auto.on_mode('auto_parallel', 0.0))
+        self.assertTrue(auto.on_mode('auto_parallel', 0.0))
+        self.assertEqual(auto.evaluate(1.0, self.inputs())[0], START)
+
+    def test_primer_mensaje_en_otro_modo_no_arma(self):
+        auto = AutoStart(['auto_parallel'])
+        self.assertFalse(auto.on_mode('idle', 0.0))
         self.assertEqual(auto.evaluate(1.0, self.inputs())[0], IDLE)
+
+    def test_republicar_el_modo_no_rearma(self):
+        auto = self.armed()
+        self.assertEqual(auto.evaluate(1.0, self.inputs())[0], START)
+        self.assertFalse(auto.on_mode('auto_parallel', 2.0))
+        self.assertEqual(auto.evaluate(3.0, self.inputs())[0], IDLE)
+
+    def test_ruta_que_llega_en_el_modo_arma(self):
+        auto = self.armed()
+        auto.evaluate(1.0, self.inputs())                        # ya arranco con la ruta anterior
+        self.assertTrue(auto.on_route('auto_parallel', 10.0))
+        self.assertEqual(auto.evaluate(11.0, self.inputs())[0], START)
+        self.assertGreater(auto.deadline, 10.0 + 29.0)           # plazo nuevo
+
+    def test_ruta_que_llega_fuera_del_modo_no_arma(self):
+        auto = AutoStart(['auto_parallel'])
+        auto.on_mode('idle', 0.0)
+        self.assertFalse(auto.on_route('idle', 1.0))
+        self.assertFalse(auto.on_route(None, 1.0))
+        self.assertEqual(auto.evaluate(2.0, self.inputs())[0], IDLE)
 
     def test_arranca_con_cerco_ok_y_dentro(self):
         self.assertEqual(self.armed().evaluate(1.0, self.inputs()), (START, None))

@@ -149,8 +149,11 @@ Publica en **`/cmd_vel_waypoint`** (entrada de `twist_mux`, prioridad 50), así 
 `safety_gate` y `/cmd_vel` conserva un único publicador. Config: `config/waypoint_follower.yaml`
 (cuadrado de 3 m × 3 m en `odom`, `relative_to_start: true`).
 
+`nav.launch.py` ya lanza el seguidor con la config `map` (`waypoint_follower_map.yaml`, la del modo paralelo). Para este
+cuadrado de prueba en `odom`, lanzar `nav.launch.py` con `use_waypoint_follower:=false` (si no, quedan dos seguidores):
+
 ```bash
-ros2 launch lawnbot_nav nav.launch.py                 # mux + gate + modos
+ros2 launch lawnbot_nav nav.launch.py use_waypoint_follower:=false   # mux + gate + modos, sin el seguidor de map
 ros2 launch lawnbot_nav waypoint_follower.launch.py   # el seguidor (queda en IDLE)
 ros2 topic pub --once /follower/enable std_msgs/msg/Bool "{data: true}"    # iniciar / reanudar
 ros2 topic pub --once /follower/enable std_msgs/msg/Bool "{data: false}"   # pausar
@@ -163,15 +166,32 @@ ros2 topic echo /follower/state                       # IDLE | RUNNING | PAUSED 
   genera), `/estop` es `true`, o el modo activo sale de `allowed_modes` (por defecto solo `manual`: la app debe estar en modo manual).
   Tras esas pausas hay que publicar `false` y luego `true` para reanudar. Con `/estop` activo, `enable` se rechaza.
 - Sin pose (TF caída o más vieja que 0,5 s) publica cero; a los 3 s pasa a `ERROR`.
-- `ERROR no_progress`: 20 s sin acercarse al waypoint. Al girar en el lugar, reducir el error de rumbo cuenta como avance.
+- Sin avance (`progress_timeout`, 20 s sin acercarse al waypoint; al girar en el lugar, reducir el error de rumbo cuenta como avance):
+  **reintenta** hasta `max_recoveries` (2) veces antes de abortar. Girando en el lugar, el primer reintento gira a `recovery_angular`
+  (1,4 rad/s); los demás, y al conducir, avanzan a `recovery_linear` (0,08 m/s). Cada uno dura hasta `recovery_time_s` (2 s; el giro
+  corta antes si queda alineado). Mientras dura avisa `follower:no_progress_retry` (en la app: "Sin avance: el robot reintenta la
+  maniobra", ámbar) y lo deja en el log. Agotados los reintentos: `ERROR no_progress`. Todo sigue pasando por el `safety_gate`.
 - Al terminar, pausar, dar error o apagar el nodo publica cero.
 - `relative_to_start: true`: (0, 0) es la pose del robot al habilitar y +x su rumbo en ese momento. En `odom`, el origen del EKF
   es la pose donde arrancó, no donde está el robot ahora. Con `frame_id: map` usar `relative_to_start: false` y waypoints absolutos.
 - Los waypoints son una lista **plana** `[x0, y0, x1, y1, ...]` con decimales.
 
-**Zona muerta del PWM:** al girar en el lugar la rueda va a `w · 0,1775` m/s (a 0,6 rad/s: 0,1065 m/s). Si la zona muerta de tu motor
-es mayor, no gira: o subís `max_angular` por encima de `zona_muerta / 0,1775` o el seguidor termina en `ERROR no_progress`.
-`min_turn` y `min_linear` fijan pisos de velocidad para eso.
+**Zona muerta del PWM:** al girar en el lugar la rueda va a `w · 0,1775` m/s (a 0,6 rad/s: 0,1065 m/s). En el piso, a 0,6 rad/s el robot
+no giraba (prueba del 29/11). Ahora el giro en el lugar va entre `min_turn` 0,9 y `max_angular` 1,0 rad/s (ruedas a 0,16-0,18 m/s),
+como el mínimo de 0,8 rad/s de la app.
+
+**Límites de velocidad en toda la cadena** (ninguno recorta el giro de 1,0 rad/s del seguidor):
+
+| Pieza | Lineal | Angular |
+|---|---|---|
+| `waypoint_follower` (map y odom) | `max_linear` 0,2 m/s, piso `min_linear` 0,05 | `max_angular` 1,0, piso de giro en el lugar `min_turn` 0,9; reintento `recovery_angular` 1,4 |
+| `random_walk` | `linear` 0,2, retroceso 0,15, recuperación 0,1 | `turn_speed` 0,6 |
+| `perimeter` | `linear` 0,15 (contactos 0,08-0,10) | `max_angular` 0,5 (giros 0,3-0,6) |
+| `potential_field` | solo frena | agrega hasta `max_turn` 0,6, pero **no recorta** un nominal mayor (tope = el mayor de los dos) |
+| app (manual, `bridge/move_mapping.py`) | hasta 0,5 | hasta 1,5 (mínimo 0,8 en la app) |
+| `twist_mux` | sin límite | sin límite |
+| `safety_gate` | `max_linear` 0,5; frena por sonares/bumpers/cerco/IMU | `max_angular` 1,5 (solo reduce) |
+| firmware (ESP32) | sin límite de `/cmd_vel` (watchdog 0,5 s) | sin límite: el techo es el PWM del PID (tope 160 de 255, mínimo 70; rueda de 0,0925 m, trocha 0,355 m) |
 
 ### Prueba en seco (sin robot)
 
@@ -259,18 +279,23 @@ Recibe `/geofence_raw` (el JSON de la app: `{"points":[{"lat":..,"lng":..}, ...]
 
 ### waypoint_follower: rutas por topic y auto-inicio
 
-- **`/follower/path`** (`nav_msgs/Path`, latched): se acepta si `header.frame_id` coincide con el `frame_id` del seguidor, sin NaN y
+- **`/follower/path`** (`nav_msgs/Path`, latched = `transient_local` en coverage_parallel y en el seguidor: un seguidor que
+  arranca tarde recibe la última ruta): se acepta si `header.frame_id` coincide con el `frame_id` del seguidor, sin NaN y
   hasta `max_path_points`. Las rutas por topic son **absolutas** (`relative_to_start` vale solo para el YAML). Una ruta nueva se
   rechaza con el seguidor en `RUNNING`; en cualquier otro estado reemplaza a la anterior y deja el estado en `IDLE`. Un `Path` vacío
   borra la ruta (y si estaba navegando, publica cero).
-- **`allowed_modes: [manual, auto_parallel]`.**
-- **Auto-inicio** (`auto_start_modes: [auto_parallel]`): al *entrar* a ese modo (no al arrancar el nodo ya dentro de él), con una ruta
-  cargada, arranca solo **únicamente si `/geofence/status` es `OK` y `/geofence/inside` es `true`**. Si no, no arranca y avisa por
+- **`allowed_modes`:** `[auto_parallel]` en la config `map` (en manual cualquier orden manual lo pausa igual); `[manual, auto_parallel]`
+  en la de `odom`. Fuera de esos modos el seguidor no recibe la pose (`/odometry/global` en `map`, la TF en `odom`) ni
+  `/geofence/inside` ni corre su timer de 20 Hz (CPU de la Pi).
+- **Auto-inicio** (`auto_start_modes: [auto_parallel]`): se arma al *entrar* a ese modo, si el nodo arranca con el modo **ya** en
+  `auto_parallel`, y cuando llega una ruta nueva con el modo vigente (sin `/follower/enable`). Con una ruta cargada, arranca solo **únicamente si `/geofence/status` es `OK` y `/geofence/inside` es `true`**. Si no, no arranca y avisa por
   `/nav/alert_in` (`follower:geofence_not_ready`) cada segundo; a los `auto_start_timeout_s` (30 s) desiste (`auto_start_timeout`).
   Elegir el modo de nuevo lo rearma. Si el seguidor pasa a `ERROR`, avisa con `follower:tf_lost` o `follower:no_progress`.
-- **Tolerancia por ruta:** la tolerancia efectiva es `min(goal_tolerance, 0,4 × tramo más corto)`. Para líneas separadas 0,27 m es
-  0,108 m. En simulación el seguidor no saltaba waypoints con 0,2 m, pero cortaba la esquina hasta 0,2–0,3 m antes del final de cada línea;
-  con la tolerancia derivada ese corte baja a 0,06–0,16 m. Las rutas del YAML (tramos de varios metros) no cambian.
+- **Tolerancia de llegada:** `goal_tolerance` (0,30 m en `map`: la posición fusionada se mueve 20-30 cm; antes la efectiva era
+  `0,4 × tramo más corto` = 0,108 m y el robot no llegaba). En los tramos más cortos que la tolerancia (el cambio de línea de 0,27 m)
+  el waypoint siguiente ya estaría "alcanzado" al llegar al anterior y la vuelta se saltearía: ahí además hay que recorrer
+  `pass_fraction` (50 %) del tramo, o quedar a menos de `min(goal_tolerance, 0,4 × tramo más corto)`. En simulación no saltea ningún
+  waypoint y el barrido sigue cubriendo más del 97 % de la región.
 
 **Cómo probarlo**
 1. Sin ROS: `PYTHONPATH=. python3 test/test_route.py` (rutas, tolerancia, auto-inicio, alertas y recorrido de líneas paralelas con el robot simulado).
@@ -324,8 +349,7 @@ sigue "girando") y, en `ekf_global`, sin yaw absoluto. Por eso:
 Al **entrar** a `auto_parallel` genera la ruta de barrido sobre el cerco y se la da al seguidor; fuera de ese modo no hace nada.
 
 ```bash
-ros2 launch lawnbot_nav nav.launch.py                           # incluye geofence_node y coverage_parallel
-ros2 launch lawnbot_nav waypoint_follower.launch.py config:=map  # seguidor en frame map con auto-inicio
+ros2 launch lawnbot_nav nav.launch.py      # incluye geofence_node, coverage_parallel y waypoint_follower (config map)
 ```
 
 - **Entradas:** `/geofence/polygon` (polígono en `map`, del `geofence_node`) y `/nav/active_mode`. **Salidas:** `/follower/path` (frame `map`,
@@ -353,8 +377,7 @@ ros2 launch lawnbot_nav waypoint_follower.launch.py config:=map  # seguidor en f
 2. Nodos sin ROS: `python3 tools/node_scenarios.py` (escenario [5]: entrada al modo → ruta → auto-inicio → barrido completo con `fake_robot`).
 3. Con ROS y `fake_robot` (sin GPS):
    ```bash
-   ros2 launch lawnbot_nav nav.launch.py
-   ros2 launch lawnbot_nav waypoint_follower.launch.py config:=map
+   ros2 launch lawnbot_nav nav.launch.py            # ya trae el seguidor (config map)
    ros2 run lawnbot_nav geofence_node --ros-args -p conversion_mode:=datum -p datum_lat:=-25.3 -p datum_lng:=-57.6   # si no corre ya con nav.launch.py
    ros2 run lawnbot_nav fake_robot --ros-args -p frame_id:=map -p x:=0.5 -p y:=0.5 -p cmd_topic:=cmd_vel
    ```
@@ -720,6 +743,32 @@ Sin dato válido de batería (0 V = INA228 sin conectar) no se avisa. El primer 
 - **Buzzer (quien lo maneje):** suscribirse a `/robot/events` (`ros2 topic echo /robot/events`) y mapear cada nombre a un patrón de sonido. **No se tocó el firmware**: hoy el firmware no escucha este topic.
 - Pruebas sin ROS: `PYTHONPATH=. python3 test/test_events.py`, `python3 bridge/test_status_alert.py` y el escenario [10] de `tools/node_scenarios.py`.
 
+## Constelaciones del GPS (`pi_setup/gps_constelaciones.sh`)
+
+El BerryGPS es un u-blox M8 (CAM-M8C). De fábrica suele rastrear GPS + GLONASS (+ SBAS/QZSS), sin Galileo. Con más sistemas
+ve más satélites usados y el `eph` baja. El script usa `ubxtool` (paquete `gpsd-clients`), que habla con el receptor a través de
+gpsd, así que gpsd tiene que estar andando. **Cambiar las constelaciones reinicia el GNSS del receptor:** el fix se pierde unos
+30-60 s. No correrlo con el robot en un modo automático.
+
+```bash
+cd ~/lawn-mower-robot/pi_setup
+./gps_constelaciones.sh                       # estado: qué está activo (solo lee)
+./gps_constelaciones.sh activar --simular     # muestra los comandos que mandaría, sin enviarlos
+./gps_constelaciones.sh activar               # activa Galileo y GLONASS si faltan, pide confirmación y GUARDA (UBX-CFG-CFG save)
+./gps_constelaciones.sh                       # 1-2 min después: confirmar; cgps o gpsmon muestran los satélites por sistema
+```
+
+- Solo activa lo que falta (`ubxtool -P <protver> -e GALILEO` / `-e GLONASS`) y después `-p SAVE`. El protocolo (`PROTVER`, 18 en
+  un M8) lo lee de `MON-VER`.
+- Si BeiDou está activa no hace nada y lo explica: un M8 rastrea como mucho 3 sistemas mayores a la vez (GPS + 2 de GLONASS / Galileo /
+  BeiDou). Con firmware anterior a SPG 3.01 avisa que el receptor puede rechazar Galileo.
+- Antes de cambiar guarda una copia del `CFG-GNSS` en `~/.gps_constelaciones/cfg_gnss_antes_<fecha>.txt` y anota lo que activó en
+  `~/.gps_constelaciones/activadas.txt`.
+
+**Volver atrás:** `./gps_constelaciones.sh revertir` apaga **solo** lo que activó el script (`-d GALILEO` / `-d GLONASS`) y guarda.
+Si algo quedara raro, el último recurso es `ubxtool -P 18 -p RESET` (vuelve el receptor a la configuración de fábrica y lo reinicia).
+Pruebas del script (con un `ubxtool` falso, sin receptor): `python3 -m pytest -q pi_setup/test_gps_constelaciones.py`.
+
 ## Pendientes
 
 - **App Flutter:** exigir 4 puntos para enviar un cerco (hoy permite 3 y el nodo los rechaza).
@@ -749,5 +798,11 @@ Sin dato válido de batería (0 V = INA228 sin conectar) no se avisa. El primer 
     no llega nada, gps_node está descartando los fixes: ver `fixes descartados` en su log (por ejemplo `eph_alto`
     con el receptor viendo pocos satélites).
 
-  Con `none` dice además por qué tampoco hay GPS crudo: gpsd caído, gpsd sin fix (mode 1) o una respuesta
-  incompleta.
+  Con `none` dice además por qué tampoco hay GPS crudo: gpsd caído o gpsd sin fix (mode 1).
+- **Estado del GPS en la app:** el bridge lee gpsd con su propio cliente del stream JSON (`bridge/gpsd_stream.py`; ya no usa
+  `gpsd-py3`) y manda en `robot/status` `position_source` y `"gps": {"mode", "sats" (usados), "hdop", "eph" (m, 95 %), "quality"}`.
+  La app lo muestra en la franja de estado (ícono de satélite, `5 sat ±22 m`; tocándolo, el detalle):
+  - verde (`good`): posición fusionada, fix 3D, `eph` ≤ 8 m y HDOP ≤ 2,5 (los mismos límites con que gps_node deja pasar un fix);
+  - ámbar (`fair`): GPS crudo, fix 2D, o `eph`/HDOP altos o desconocidos;
+  - rojo (`bad`): sin posición, sin fix o sin datos de gpsd.
+- **Constelaciones del receptor** (`pi_setup/gps_constelaciones.sh`, con `ubxtool` de `gpsd-clients`): ver la sección de abajo.

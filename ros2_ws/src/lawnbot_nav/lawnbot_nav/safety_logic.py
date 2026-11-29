@@ -22,7 +22,7 @@ ALERT_PRIORITY = (
     ALERT_SENSOR_TIMEOUT, ALERT_BUMPER_FRONT, ALERT_BUMPER_BACK, ALERT_OBSTACLE_STOP,
     'estop', ALERT_IMU_LOST, ALERT_OUTSIDE_FENCE, 'tf_lost', 'no_progress', 'perimeter_blocked', 'perimeter_lost', 'perimeter_misconfigured',
     'random_blocked', 'local_minimum', 'geofence_not_ready', 'coverage_error', 'no_pose',
-    'auto_start_timeout', ALERT_OBSTACLE_NEAR, ALERT_NEAR_FENCE_EDGE,
+    'auto_start_timeout', 'no_progress_retry', ALERT_OBSTACLE_NEAR, ALERT_NEAR_FENCE_EDGE,
 )
 
 

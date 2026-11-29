@@ -116,17 +116,9 @@ class Diagnostico(unittest.TestCase):
     def test_sin_posicion_explica_el_gps_crudo(self):
         self.d.set_fused(fp.FUSED_TOLL_ZERO, 'cero')
         self.sel.on_raw(LAT, LNG, 0.0, 10.0)
-        self.d.set_raw(fp.RAW_BAD_REPLY, 'POLL de gpsd sin TPV o SKY')
+        self.d.set_raw(fp.RAW_NO_FIX, 'gpsd sin fix (mode 1)')
         text = self.d.report(fp.SOURCE_NONE, self.sel, 15.0)
-        self.assertIn('ultimo fix crudo hace 5 s; POLL de gpsd sin TPV o SKY', text)
-
-    def test_errores_de_gpsd(self):
-        self.assertEqual(fp.classify_gpsd_error(UserWarning('GPS not active'))[0], fp.RAW_NOT_ACTIVE)
-        self.assertEqual(fp.classify_gpsd_error(IndexError('list index out of range'))[:3:2],
-                         (fp.RAW_BAD_REPLY, False))
-        self.assertTrue(fp.classify_gpsd_error(BrokenPipeError())[2])
-        self.assertTrue(fp.classify_gpsd_error(ValueError('Expecting value'))[2])
-        self.assertTrue(fp.classify_gpsd_error(Exception('Unexpected message received from gps: TPV'))[2])
+        self.assertIn('ultimo fix crudo hace 5 s; gpsd sin fix (mode 1)', text)
 
 
 class _Log:

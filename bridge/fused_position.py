@@ -119,29 +119,8 @@ FUSED_OK = 'ok'
 # Motivos por los que falta el GPS crudo de gpsd
 RAW_WAITING = 'esperando'
 RAW_GPSD_DOWN = 'gpsd_caido'
-RAW_NOT_ACTIVE = 'gpsd_inactivo'
 RAW_NO_FIX = 'sin_fix'
-RAW_BAD_REPLY = 'respuesta_incompleta'
 RAW_OK = 'ok'
-
-
-def classify_gpsd_error(exc):
-    """(motivo, texto, reconectar) para una excepcion de gpsd.get_current() (gpsd-py3 0.3).
-
-    gpsd-py3 levanta UserWarning si ningun receptor esta activo, IndexError/KeyError si el POLL llega sin TPV o SKY
-    (pasa al arrancar el receptor o si gpsd perdio un reporte), Exception('Unexpected message...') si el stream quedo
-    desfasado (hay que reconectar) y OSError/ValueError si se corto el socket.
-    """
-    name = type(exc).__name__
-    if isinstance(exc, (OSError, ValueError)):
-        return RAW_GPSD_DOWN, f'se corto la conexion con gpsd ({name}: {exc})', True
-    if isinstance(exc, UserWarning):
-        return RAW_NOT_ACTIVE, 'gpsd no tiene ningun receptor activo (POLL con active=0)', False
-    if isinstance(exc, (IndexError, KeyError)):
-        return RAW_BAD_REPLY, f'POLL de gpsd sin TPV o SKY ({name}: {exc})', False
-    if 'Unexpected message' in str(exc):
-        return RAW_GPSD_DOWN, f'respuesta de gpsd fuera de orden ({exc}); se reconecta', True
-    return RAW_BAD_REPLY, f'error leyendo gpsd ({name}: {exc})', False
 
 
 class Diagnosis:

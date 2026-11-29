@@ -1,3 +1,5 @@
+import 'gps_status.dart';
+
 class RobotStatus {
   final String mode;
   /// Battery percentage, or null when the robot does not report a valid one
@@ -32,6 +34,10 @@ class RobotStatus {
   /// Null if the robot does not report it.
   final String? geofenceStatus;
 
+  /// GPS: where robot/position comes from and the receiver's quality
+  /// (optional keys `position_source` and `gps`).
+  final GpsStatus gps;
+
   const RobotStatus({
     required this.mode,
     required this.battery,
@@ -45,6 +51,7 @@ class RobotStatus {
     this.trimmerRunning = false,
     this.bladeStatus,
     this.geofenceStatus,
+    this.gps = GpsStatus.unknown,
   });
 
   factory RobotStatus.fromJson(Map<String, dynamic> json) {
@@ -61,6 +68,7 @@ class RobotStatus {
       trimmerRunning: json['trimmer_running'] as bool? ?? false,
       bladeStatus: json['blade_status'] as String?,
       geofenceStatus: json['geofence'] as String?,
+      gps: GpsStatus.fromStatusJson(json),
     );
   }
 
@@ -77,6 +85,7 @@ class RobotStatus {
         'trimmer_running': trimmerRunning,
         if (bladeStatus != null) 'blade_status': bladeStatus,
         if (geofenceStatus != null) 'geofence': geofenceStatus,
+        ...gps.toStatusJson(),
       };
 
   /// The "Liberar parada de emergencia" button shows while this is true: the

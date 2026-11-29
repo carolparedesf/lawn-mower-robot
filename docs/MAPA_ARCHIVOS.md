@@ -74,6 +74,8 @@ Corre en la Pi como servicio (`bridge.service`). Traduce los mensajes MQTT de la
   robot, la posición y el mapa para la app.
 - `fused_position.py`: de dónde sale la posición que ve la app: la del filtro (EKF + GPS) pasada a lat/lng; si no
   está, el GPS crudo de `gpsd`. También arma el mensaje del log que dice cuál falta y por qué.
+- `gpsd_stream.py`: lee `gpsd` (satélites usados, HDOP, error horizontal, fix crudo) y calcula el indicador de GPS
+  verde / ámbar / rojo que muestra la app.
 - `move_mapping.py`: convierte la orden del joystick `{dir, speed}` en velocidad lineal y angular.
 - `estop_latch.py`: recuerda si el e-stop está activo, para informarlo a la app.
 - `status_alert.py`: elige qué alerta se muestra en la app cuando hay varias.
@@ -139,7 +141,7 @@ Se conecta por MQTT al `bridge.py` de la Pi.
 - `lib/models/`: formatos de los mensajes: estado del robot, posición, órdenes, alertas, cuchilla, cerco, mapa.
 - `lib/screens/`: pantallas: inicio con mapa y joystick (`control_screen`), modo automático (`mode_screen`), cerco
   (`geofence_screen`), actuadores (`actuators_screen`) y la que las contiene (`home_screen`).
-- `lib/widgets/`: piezas de pantalla: joystick, botón STOP, liberar e-stop, alertas, batería, marcador del robot,
+- `lib/widgets/`: piezas de pantalla: joystick, botón STOP, liberar e-stop, alertas, batería, indicador de GPS, marcador del robot,
   capa de cobertura, herramientas del cerco, barras de navegación.
 - `lib/utils/`: cálculos de coordenadas (`geo`), controles del polígono del cerco (`polygon_checks`) y nombres de
   los modos (`mode_labels`).
@@ -166,6 +168,8 @@ Exportado de SolidWorks. ROS lo usa para saber dónde está montado cada sensor 
 
 - `fan_control.py`: prende y apaga el ventilador de la Pi según la temperatura.
 - `fan-control.service`: servicio para que el ventilador arranque solo.
+- `gps_constelaciones.sh`: muestra qué satélites (GPS, GLONASS, Galileo...) usa el receptor del GPS y activa Galileo y
+  GLONASS si faltan (también los vuelve atrás). Se corre a mano en la Pi.
 
 ### `ros2_ws/src/lawnbot_nav/` — navegación y seguridad
 
@@ -196,7 +200,8 @@ Cadena de las órdenes de movimiento: algoritmos y app → `twist_mux` (elige po
 
 **Algoritmos de movimiento** (solo trabajan cuando su modo está activo)
 - `coverage_parallel.py` / `coverage_logic.py`: modo paralelo: arma una ruta en líneas paralelas dentro del cerco.
-- `waypoint_follower.py` / `pure_pursuit.py` / `auto_start.py`: sigue esa ruta punto a punto.
+- `waypoint_follower.py` / `pure_pursuit.py` / `auto_start.py`: sigue esa ruta punto a punto (lo lanza `nav.launch.py`;
+  si no avanza, reintenta antes de rendirse).
 - `random_walk.py` / `random_walk_logic.py`: modo aleatorio: avanza, y al encontrar algo retrocede y gira.
 - `perimeter.py` / `perimeter_logic.py`: modo perimetral: sigue el borde tocándolo con el bumper lateral.
 - `potential_field.py` / `potential_field_logic.py`: esquiva obstáculos (sonares y, opcional, cámara). Arranca
@@ -212,7 +217,7 @@ Cadena de las órdenes de movimiento: algoritmos y app → `twist_mux` (elige po
 - `node_utils.py`: arranque y apagado comunes (al cerrar, los nodos mandan velocidad cero).
 - `tf_utils.py`: pedir la posición del robot.
 - `odom_pose.py`: la posición del robot desde `/odometry/global` (10 Hz), más barata que escuchar `/tf` (25 Hz) en la Pi.
-  La usan `coverage_map` y `geofence_node`; el bridge hace lo mismo con su propio código.
+  La usan `coverage_map`, `geofence_node` y `waypoint_follower`; el bridge hace lo mismo con su propio código.
 - `sensor_cache.py`: últimas lecturas de sensores con su antigüedad.
 - `robot_geometry.py`: medidas del chasis y posición de los sonares.
 

@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from typing import List, Tuple
 
 IDLE = 'IDLE'
+RECOVER_TURN = 'recover_turn'        # reintento: giro en el lugar mas fuerte
+RECOVER_FORWARD = 'recover_forward'  # reintento: avanzar un poco (destraba las ruedas locas al girar)
 RUNNING = 'RUNNING'
 PAUSED = 'PAUSED'
 DONE = 'DONE'
@@ -31,7 +33,11 @@ class FollowerParams:
     min_linear: float = 0.0          # piso de v al avanzar (zona muerta del PWM); 0 = sin piso
     max_angular: float = 0.6
     min_turn: float = 0.0            # piso de w al girar en el lugar; 0 = sin piso
-    goal_tolerance: float = 0.2
+    goal_tolerance: float = 0.2      # distancia de llegada a un waypoint [m]
+    # En tramos cortos (p. ej. el cambio de linea de la cobertura, mas corto que goal_tolerance) el waypoint
+    # siguiente ya estaria "alcanzado" al llegar al anterior y se saltearia la vuelta: ahi solo cuenta como
+    # alcanzado tras recorrer esta fraccion del tramo (o al quedar a menos de la tolerancia de ruta)
+    pass_fraction: float = 0.5
     rotate_in_place_angle: float = 0.7   # |error de rumbo| que dispara el giro en el lugar [rad]
     rotate_exit_ratio: float = 0.5       # histeresis: sale del giro por debajo de angle*ratio
     turn_gain: float = 1.5
@@ -40,8 +46,14 @@ class FollowerParams:
     progress_distance_eps: float = 0.03  # [m] de acercamiento que cuenta como avance
     progress_heading_eps: float = 0.03   # [rad] de reduccion de error de rumbo que cuenta como avance
     tf_abort_s: float = 3.0              # sin pose por mas de esto -> ERROR
-    # Tolerancia efectiva de la ruta: min(goal_tolerance, ratio * tramo mas corto). Evita saltar
-    # la vuelta entre lineas de cobertura cuando el espaciado es parecido a la tolerancia.
+    # Sin avance por progress_timeout: hasta max_recoveries reintentos antes de ERROR no_progress. Girando en el
+    # lugar el primero es un giro mas fuerte (recovery_angular); los demas (y al conducir) avanzan un poco.
+    max_recoveries: int = 2
+    recovery_angular: float = 1.4        # rad/s (safety_gate deja pasar hasta 1,5)
+    recovery_linear: float = 0.08        # m/s
+    recovery_time_s: float = 2.0
+    # Tolerancia "cercana" de la ruta: min(goal_tolerance, ratio * tramo mas corto). A menos de esto el waypoint
+    # cuenta como alcanzado aunque no se haya recorrido pass_fraction del tramo.
     route_tolerance_ratio: float = 0.4
     min_route_tolerance: float = 0.05
 
@@ -64,13 +76,16 @@ class WaypointFollowerCore:
         self.armed = True
         self.wps: List[Tuple[float, float]] = []
         self.route = None            # ruta absoluta recibida por topic (reemplaza a p.waypoints)
-        self.tol = params.goal_tolerance
         self.k = 0
         self.laps = 0
         self.seg_start = (0.0, 0.0)
         self.rotating = False
         self.lost_since = None
         self.info = {}
+        self.tol_close = params.goal_tolerance
+        self.recoveries = 0          # reintentos usados en el waypoint actual
+        self.recovery = None         # (tipo, hasta, signo) mientras dura un reintento
+        self.events = []             # avisos para el nodo: ('recovering', n, tipo) | ('recovered',)
         self._reset_progress(0.0)
 
     # ── Comandos externos ────────────────────────────────────
@@ -86,12 +101,15 @@ class WaypointFollowerCore:
             self.state = RUNNING
             self.reason = ''
             self.lost_since = None
+            self.recovery = None
             self._reset_progress(now)
             return 'reanudado'
         # IDLE, DONE o ERROR: corrida nueva
         self._anchor(pose)
-        self.tol = self._effective_tolerance()
+        self.tol_close = self._close_tolerance()
         self.k = 0
+        self.recoveries = 0
+        self.recovery = None
         self.laps = 0
         self.seg_start = (pose.x, pose.y)
         self.rotating = False
@@ -125,18 +143,19 @@ class WaypointFollowerCore:
             return 'ruta vacia: borrada'
         self.route = pts
         self.wps = list(pts)
-        self.tol = self._effective_tolerance()
+        self.tol_close = self._close_tolerance()
         self.k = 0
         self.state = IDLE
         self.reason = ''
-        return f'ruta cargada: {len(pts)} puntos, tolerancia efectiva {self.tol:.3f} m'
+        return (f'ruta cargada: {len(pts)} puntos, llegada a {self.tol:.2f} m '
+                f'(en tramos cortos: pasar {self.p.pass_fraction:.0%} del tramo o quedar a {self.tol_close:.2f} m)')
 
     def clear_route(self) -> None:
         """Borra la ruta recibida; si estaba navegando pasa a IDLE (el nodo publica cero)."""
         self.route = None
         self.wps = []
         self.k = 0
-        self.tol = self.p.goal_tolerance
+        self.tol_close = self.p.goal_tolerance
         self.state = IDLE
         self.reason = ''
 
@@ -169,15 +188,19 @@ class WaypointFollowerCore:
         p = self.p
         pos = (pose.x, pose.y)
 
-        # Avanzar de waypoint al entrar en la tolerancia
+        # Avanzar de waypoint al llegar (ver _reached)
         for _ in range(len(self.wps) + 1):
             goal = self.wps[self.k]
-            if math.dist(pos, goal) >= self.tol:
+            if not self._reached(pos, goal):
                 break
             self.seg_start = goal
             self.k += 1
             self._reset_progress(now)
             self.rotating = False
+            if self.recovery is not None or self.recoveries:
+                self.events.append(('recovered',))
+            self.recovery = None
+            self.recoveries = 0
             if self.k >= len(self.wps):
                 if p.loop:
                     self.k = 0
@@ -198,6 +221,19 @@ class WaypointFollowerCore:
         ld = max(math.hypot(dx, dy), 1e-3)
         alpha = math.atan2(yr, xr)
         d_goal = math.dist(pos, goal)
+
+        if self.recovery is not None:
+            kind, until, sign = self.recovery
+            # El giro de reintento termina al quedar alineado (no gira a ciegas todo el tiempo)
+            aligned = kind == RECOVER_TURN and abs(alpha) < p.rotate_in_place_angle * p.rotate_exit_ratio
+            if now < until and not aligned:
+                v, w = ((0.0, sign * p.recovery_angular) if kind == RECOVER_TURN else (p.recovery_linear, 0.0))
+                self.info = {'k': self.k, 'n': len(self.wps), 'dist': d_goal, 'alpha': alpha,
+                             'v': v, 'w': w, 'phase': kind, 'tol': self.tol}
+                return v, w
+            self.recovery = None             # fin del reintento: vuelve al control normal
+            self.rotating = False
+            self._reset_progress(now)
 
         # Giro en el lugar con histeresis
         if self.rotating:
@@ -225,9 +261,18 @@ class WaypointFollowerCore:
 
         self._track_progress(phase, d_goal, abs(alpha), now)
         if p.progress_timeout > 0.0 and now - self.progress_t > p.progress_timeout:
-            self.state = ERROR
-            self.reason = 'no_progress'
-            v = w = 0.0
+            if self.recoveries < p.max_recoveries:
+                self.recoveries += 1
+                kind = RECOVER_TURN if (phase == 'rotate' and self.recoveries == 1) else RECOVER_FORWARD
+                sign = math.copysign(1.0, alpha) if alpha else 1.0
+                self.recovery = (kind, now + p.recovery_time_s, sign)
+                self.events.append(('recovering', self.recoveries, kind))
+                v, w = ((0.0, sign * p.recovery_angular) if kind == RECOVER_TURN else (p.recovery_linear, 0.0))
+                phase = kind
+            else:
+                self.state = ERROR
+                self.reason = 'no_progress'
+                v = w = 0.0
 
         self.info = {'k': self.k, 'n': len(self.wps), 'dist': d_goal, 'alpha': alpha,
                      'v': v, 'w': w, 'phase': phase, 'tol': self.tol}
@@ -245,7 +290,27 @@ class WaypointFollowerCore:
         else:
             self.wps = list(self.p.waypoints)
 
-    def _effective_tolerance(self) -> float:
+    @property
+    def tol(self) -> float:
+        """Distancia de llegada a un waypoint (goal_tolerance)."""
+        return self.p.goal_tolerance
+
+    def _reached(self, pos, goal) -> bool:
+        """Llegada: a menos de tol_close, o a menos de goal_tolerance habiendo recorrido pass_fraction del tramo."""
+        d = math.dist(pos, goal)
+        if d < self.tol_close:
+            return True
+        if d >= self.p.goal_tolerance:
+            return False
+        a = self.seg_start
+        abx, aby = goal[0] - a[0], goal[1] - a[1]
+        length2 = abx * abx + aby * aby
+        if length2 < 1e-9:
+            return True
+        t = ((pos[0] - a[0]) * abx + (pos[1] - a[1]) * aby) / length2
+        return t >= self.p.pass_fraction
+
+    def _close_tolerance(self) -> float:
         wps = self.wps
         legs = [math.dist(a, b) for a, b in zip(wps, wps[1:])]
         if self.p.loop and len(wps) > 1:

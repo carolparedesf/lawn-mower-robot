@@ -29,6 +29,8 @@ def generate_launch_description():
     # Cadena: bridge -> /cmd_vel_manual, algoritmos -> /cmd_vel_<algoritmo>
     #         twist_mux -> /cmd_vel_mux -> safety_gate -> /cmd_vel (unico publicador) -> ESP32
     # Los tres modos automaticos tienen nodo real: coverage_parallel + waypoint_follower, random_walk y perimeter.
+    # waypoint_follower (config map, waypoint_follower_map.yaml) se lanza aca; use_waypoint_follower:=false lo
+    # apaga (p. ej. para lanzarlo aparte con waypoint_follower.launch.py). No lanzar los dos a la vez.
 
     # Vision real (lawnbot_vision) OPCIONAL, apagada por defecto hasta probarla. Si esta encendida, vision_stub no se
     # lanza aunque se pida (publican los mismos topics). FindPackageShare solo se resuelve si vision:=true.
@@ -50,6 +52,7 @@ def generate_launch_description():
         # motores de corte desconectados. Apagado por defecto; mientras este activo el log lo advierte cada 10 s.
         DeclareLaunchArgument('vision_stub_grass_present', default_value='false'),
         DeclareLaunchArgument('vision', default_value='false'),
+        DeclareLaunchArgument('use_waypoint_follower', default_value='true'),
 
         Node(package='lawnbot_nav', executable='mode_manager', name='mode_manager',
              output='screen', parameters=[cfg('mode_manager.yaml'), use_sim_time]),
@@ -67,6 +70,10 @@ def generate_launch_description():
 
         Node(package='lawnbot_nav', executable='coverage_parallel', name='coverage_parallel',
              output='screen', parameters=[cfg('coverage.yaml'), use_sim_time]),
+
+        Node(package='lawnbot_nav', executable='waypoint_follower', name='waypoint_follower',
+             output='screen', parameters=[cfg('waypoint_follower_map.yaml'), use_sim_time],
+             condition=IfCondition(LaunchConfiguration('use_waypoint_follower'))),
 
         Node(package='lawnbot_nav', executable='random_walk', name='random_walk',
              output='screen', parameters=[cfg('random_walk.yaml'), sonar_prefix, use_sim_time]),
