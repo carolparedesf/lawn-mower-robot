@@ -13,8 +13,8 @@ coverage_parallel:
     turn_extension: 0.15
 
     # Solo para estimar el tiempo en /coverage/status
-    est_linear: 0.2
-    est_angular: 0.6
+    est_linear: 0.2             # m/s, solo para estimar el tiempo (nav.launch.py: auto_linear_speed)
+    est_angular: 1.0            # rad/s, giro en el lugar del seguidor
 
     frame_id: map
     base_frame: base_footprint

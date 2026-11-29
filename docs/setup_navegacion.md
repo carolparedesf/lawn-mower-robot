@@ -180,18 +180,42 @@ ros2 topic echo /follower/state                       # IDLE | RUNNING | PAUSED 
 no giraba (prueba del 29/11). Ahora el giro en el lugar va entre `min_turn` 0,9 y `max_angular` 1,0 rad/s (ruedas a 0,16-0,18 m/s),
 como el mínimo de 0,8 rad/s de la app.
 
-**Límites de velocidad en toda la cadena** (ninguno recorta el giro de 1,0 rad/s del seguidor):
+**Límites de velocidad en toda la cadena.** Los tres algoritmos giran en el lugar igual: entre `min_turn` 0,9 y `max_angular`
+1,0 rad/s (`lawnbot_nav/turn_limits.py`; un valor configurado por debajo se sube a 0,9). Ninguna pieza posterior lo recorta:
 
 | Pieza | Lineal | Angular |
 |---|---|---|
 | `waypoint_follower` (map y odom) | `max_linear` 0,2 m/s, piso `min_linear` 0,05 | `max_angular` 1,0, piso de giro en el lugar `min_turn` 0,9; reintento `recovery_angular` 1,4 |
-| `random_walk` | `linear` 0,2, retroceso 0,15, recuperación 0,1 | `turn_speed` 0,6 |
-| `perimeter` | `linear` 0,15 (contactos 0,08-0,10) | `max_angular` 0,5 (giros 0,3-0,6) |
+| `random_walk` | `linear` 0,2, retroceso 0,15, recuperación 0,1 | en el lugar `turn_speed` 1,0 (entre `min_turn` 0,9 y `max_angular` 1,0); arco de recuperación ≤ 0,3 |
+| `perimeter` | `linear` **0,15** (contactos 0,08-0,10) | en el lugar (contacto, esquina, búsqueda) 1,0, entre `min_turn` 0,9 y `max_angular` 1,0; arcos avanzando 0,3-0,4 |
 | `potential_field` | solo frena | agrega hasta `max_turn` 0,6, pero **no recorta** un nominal mayor (tope = el mayor de los dos) |
 | app (manual, `bridge/move_mapping.py`) | hasta 0,5 | hasta 1,5 (mínimo 0,8 en la app) |
 | `twist_mux` | sin límite | sin límite |
 | `safety_gate` | `max_linear` 0,5; frena por sonares/bumpers/cerco/IMU | `max_angular` 1,5 (solo reduce) |
 | firmware (ESP32) | sin límite de `/cmd_vel` (watchdog 0,5 s) | sin límite: el techo es el PWM del PID (tope 160 de 255, mínimo 70; rueda de 0,0925 m, trocha 0,355 m) |
+
+**Velocidad lineal de los modos automáticos** (argumentos de `nav.launch.py`, pisan las YAML):
+- `auto_linear_speed` (0,2 m/s): `max_linear` del seguidor (`auto_parallel`), `linear` de `random_walk` y `est_linear` (la estimación de
+  tiempo) de `coverage_parallel`.
+- `perimeter_linear_speed` (0,15 m/s): `perimeter` va aparte. Sigue el borde por contacto y el bumper llega a 5 Hz: a 0,2 m/s el chasis
+  choca entre dos lecturas (simulación de la vuelta al cuarto: 27-31 choques a 0,2, ninguno a 0,15). Con el giro a 1,0 rad/s el giro
+  tras un contacto lateral pasó de 15 a 20 grados (con 15 duraba una sola lectura de bumper y en el campo simulado quedaba trabado).
+
+```bash
+ros2 launch lawnbot_nav nav.launch.py auto_linear_speed:=0.3       # p. ej. para probar 0,3 m/s
+```
+
+**Cuánto tarda el modo paralelo en un cerco de 20 × 20 m** (margen 1 m, ancho de corte 0,30 m con 10 % de solape: 68 líneas a 0,269 m,
+ruta de 1262 m sobre la región de 18 × 18 m; simulado con el seguidor real y giros a 1,0 rad/s, 99,6 % de la región cubierta):
+
+| `auto_linear_speed` | Simulado | Estimación de `coverage_parallel` |
+|---|---|---|
+| 0,20 m/s | 108 min (1 h 48 min) | 109 min |
+| 0,30 m/s | 73 min (1 h 13 min) | 74 min |
+| 0,35 m/s | 63 min (1 h 03 min) | 64 min |
+
+Es un piso: sin ruido de GPS, sin reintentos y en suelo ideal (los giros son unos 3 min del total). La franja de 1 m del margen no la
+cubre el modo paralelo.
 
 ### Prueba en seco (sin robot)
 

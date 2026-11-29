@@ -12,6 +12,8 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Optional
 
+from lawnbot_nav.turn_limits import in_place_turn_speed
+
 FORWARD = 'FORWARD'
 BACKUP = 'BACKUP'
 TURN = 'TURN'
@@ -24,7 +26,9 @@ class RandomWalkParams:
     linear: float = 0.2                 # m/s
     backup_speed: float = 0.15          # m/s
     backup_distance: float = 0.35       # m
-    turn_speed: float = 0.6             # rad/s
+    turn_speed: float = 1.0             # rad/s, giro en el lugar (se acota a [min_turn, max_angular])
+    max_angular: float = 1.0            # rad/s: tope de cualquier giro
+    min_turn: float = 0.9               # rad/s: minimo efectivo al girar en el lugar (zona muerta del PWM)
     turn_min_deg: float = 60.0
     turn_max_deg: float = 180.0
     edge_turn_min_deg: float = 120.0    # sin pose/poligono, tras el borde se gira entre estos angulos
@@ -65,6 +69,7 @@ class RandomWalkCore:
     def __init__(self, params: RandomWalkParams, seed: Optional[int] = None):
         self.p = params
         self.rng = random.Random(seed)
+        self.turn_w = in_place_turn_speed(params.turn_speed, params.min_turn, params.max_angular)
         self.reset(0.0)
 
     def reset(self, now: float) -> None:
@@ -114,7 +119,7 @@ class RandomWalkCore:
             self.n_backups += 1
             if inp.back_bumper:
                 self._start_turn(now, inp)
-                return 0.0, self.turn_sign * p.turn_speed
+                return 0.0, self.turn_sign * self.turn_w
             self.state = BACKUP
             self.backup_edge0 = inp.edge_distance
             self.until = now + p.backup_distance / p.backup_speed
@@ -123,14 +128,14 @@ class RandomWalkCore:
         if self.state == BACKUP:
             if inp.back_bumper or now >= self.until or self._backup_near_edge(inp):
                 self._start_turn(now, inp)
-                return 0.0, self.turn_sign * p.turn_speed
+                return 0.0, self.turn_sign * self.turn_w
             return -p.backup_speed, 0.0
 
         # TURN
         if now >= self.until:
             self.state = FORWARD
             return p.linear, 0.0
-        return 0.0, self.turn_sign * p.turn_speed
+        return 0.0, self.turn_sign * self.turn_w
 
     # ── Internos ─────────────────────────────────────────────
 
@@ -185,7 +190,7 @@ class RandomWalkCore:
             self.turn_sign = self.rng.choice((-1.0, 1.0))
         self.last_turn_angle = self.turn_sign * magnitude
         self.state = TURN
-        self.until = now + magnitude / p.turn_speed
+        self.until = now + magnitude / self.turn_w
 
     def _recover(self, inp: RandomWalkInputs, now: float):
         """Fuera del cerco: gira en el lugar hacia el centroide y avanza despacio hasta volver a entrar."""
@@ -207,7 +212,7 @@ class RandomWalkCore:
                 self.avoiding = True
                 self.turn_sign = 1.0 if angle >= 0.0 else -1.0
             self.avoid_until = 0.0
-            return 0.0, self.turn_sign * p.turn_speed
+            return 0.0, self.turn_sign * self.turn_w
         if inp.back_bumper or inp.side_bumper:               # la cola o un costado rozan: girar en el lugar la arrastraria, se separa avanzando
             self.avoid_until = now + p.recover_clear_time_s
             return p.recover_speed, 0.0
@@ -218,8 +223,8 @@ class RandomWalkCore:
             return p.recover_speed, 0.0
         if abs(angle) > math.radians(p.recover_turn_tolerance_deg):
             self.turn_sign = 1.0 if angle >= 0.0 else -1.0
-            return 0.0, self.turn_sign * p.turn_speed
-        return p.recover_speed, max(-0.3, min(0.3, angle))
+            return 0.0, self.turn_sign * self.turn_w
+        return p.recover_speed, max(-0.3, min(0.3, angle))       # arco avanzando (no es giro en el lugar)
 
     def _block(self, alert: str):
         self.state = BLOCKED

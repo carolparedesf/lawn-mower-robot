@@ -89,6 +89,19 @@ class WalkTests(unittest.TestCase):
         for x, y in log['xy']:
             self.assertTrue(0.0 < x < 10.0 and 0.0 < y < 8.0)
 
+    def test_con_el_giro_a_1_rad_s_explora_igual_en_promedio(self):
+        # 10 semillas, 300 s, cuarto con obstaculos y cerco (como el escenario de nodos). Con 0,6 rad/s: media 25,7,
+        # minimo 18 (20 semillas); con 1,0: media 26,7, minimo 17
+        fence = [(0.5, 0.5), (9.5, 0.5), (9.5, 7.5), (0.5, 7.5)]
+        cells = []
+        for seed in range(1, 11):
+            core, robot, log = simulate(room_with_obstacles(), RandomWalkParams(edge_distance=1.0), seed, tmax=300.0,
+                                        start=(3.0, 2.0, 0.0), fence=fence, use_centroid=True)
+            self.assertEqual(log['collisions'], 0, seed)
+            cells.append(len(cells_visited(log['xy'])))
+        self.assertGreaterEqual(sum(cells) / len(cells), 22.0, cells)
+        self.assertGreaterEqual(min(cells), 15, cells)
+
     def test_misma_semilla_misma_trayectoria(self):
         params = RandomWalkParams(require_geofence=False)
         a = simulate(room_with_obstacles(), params, seed=7, tmax=120.0)[2]['xy']
@@ -235,8 +248,17 @@ class WalkTests(unittest.TestCase):
                 self.assertTrue(interior - spread - 1e-9 <= core.last_turn_angle <= interior + spread + 1e-9,
                                 (interior, core.last_turn_angle))
                 self.assertEqual(w > 0, core.last_turn_angle >= 0)             # el sentido sigue al angulo
-                duration = abs(core.last_turn_angle) / 0.6
+                duration = abs(core.last_turn_angle) / core.turn_w              # giro en el lugar efectivo (1,0)
                 self.assertAlmostEqual(core.until - 10.0, duration, places=6)
+                self.assertEqual(abs(w), 1.0)
+
+    def test_giro_en_el_lugar_acotado_a_min_turn_y_max_angular(self):
+        # 0,6 rad/s no alcanzaba para girar en el piso: se sube a min_turn 0,9; y nunca pasa de max_angular
+        self.assertEqual(RandomWalkCore(RandomWalkParams(turn_speed=0.6)).turn_w, 0.9)
+        self.assertEqual(RandomWalkCore(RandomWalkParams(turn_speed=1.4)).turn_w, 1.0)
+        self.assertEqual(RandomWalkCore(RandomWalkParams()).turn_w, 1.0)
+        core, w = self.edge_turn(1.0, spread=0.0)
+        self.assertEqual(w, 1.0)
 
     def test_sin_variacion_apunta_exacto(self):
         core, w = self.edge_turn(1.0, spread=0.0)

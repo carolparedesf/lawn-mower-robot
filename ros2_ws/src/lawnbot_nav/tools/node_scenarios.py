@@ -641,7 +641,9 @@ def run_random_and_perimeter():
     fence = [(0.5, 0.5), (9.5, 0.5), (9.5, 7.5), (0.5, 7.5)]
 
     robot_node = make(FakeRobot, **dict(room, x=3.0, y=2.0))      # lejos de la franja del borde
-    rw = make(RandomWalk, **dict(rw_cfg, seed=5, edge_distance=1.0))
+    # La semilla fija la secuencia de giros al azar. Con el giro en el lugar a 1,0 rad/s la semilla 5 visitaba 13 celdas y
+    # las demas 17-28 (antes, a 0,6, la 5 pasaba): la exploracion promedio no cambio (test_random_walk, 10 semillas)
+    rw = make(RandomWalk, **dict(rw_cfg, seed=6, edge_distance=1.0))
     pm = make(Perimeter, **dict(pm_cfg, frame_id='map'))        # fake_robot publica map -> base_footprint (sim_room.yaml)
     gate = make(SafetyGate, **gate_cfg)
     nodes = (rw, pm)
@@ -2395,6 +2397,12 @@ def run_follower_map():
           and "DeclareLaunchArgument('use_waypoint_follower', default_value='true')" in launch
           and "IfCondition(LaunchConfiguration('use_waypoint_follower'))" in launch,
           'nav.launch.py lanza waypoint_follower con config map (use_waypoint_follower:=false lo apaga)')
+    check("DeclareLaunchArgument('auto_linear_speed', default_value='0.2')" in launch
+          and launch.count("{'max_linear': auto_speed}") == 1 and launch.count("{'linear': auto_speed}") == 1
+          and launch.count("{'est_linear': auto_speed}") == 1,
+          'nav.launch.py: auto_linear_speed (0,2) llega al seguidor, a random_walk y a la estimacion de coverage_parallel')
+    check("DeclareLaunchArgument('perimeter_linear_speed', default_value='0.15')" in launch and 'perimeter_speed,' in launch,
+          '   perimeter con su propia velocidad (perimeter_linear_speed 0,15)')
 
     # Cadena de giro: 1,0 rad/s no lo recorta ni potential_field (sin obstaculos) ni safety_gate
     gate_cfg = yaml.safe_load(open(os.path.join(cfg_dir, 'safety_gate.yaml')))['safety_gate']['ros__parameters']

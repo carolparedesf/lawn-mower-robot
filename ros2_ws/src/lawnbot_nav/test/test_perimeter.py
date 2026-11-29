@@ -553,20 +553,30 @@ class EdgeSearchTests(unittest.TestCase):
         core.update(self.inputs(), 0.0)
         v, w = core.update(self.inputs(edge=0.8, angle=math.pi / 2 + 0.5), 0.1)    # el centroide esta a la izquierda
         self.assertEqual((core.state, v), (SEARCH_TURN, 0.0))
-        self.assertAlmostEqual(w, 0.5)
+        self.assertAlmostEqual(w, 1.0)                                              # giro en el lugar a 1,0 rad/s
         v, w = core.update(self.inputs(edge=0.8, angle=-math.pi / 2 - 0.5), 100.0)  # (giro terminado) ahora a la derecha
         self.assertEqual(core.state, SEARCH_TURN)
 
     def test_el_giro_dura_lo_que_pide_el_angulo_y_despues_sigue_recto(self):
-        core = PerimeterCore(PerimeterParams(search_edge_spread_deg=0.0, search_turn_speed=0.5), seed=1)
+        core = PerimeterCore(PerimeterParams(search_edge_spread_deg=0.0, search_turn_speed=1.0), seed=1)
         core.update(self.inputs(), 0.0)
-        core.update(self.inputs(edge=0.5, angle=math.pi), 1.0)                    # 180 grados a 0,5 rad/s = ~6,3 s
+        core.update(self.inputs(edge=0.5, angle=math.pi), 1.0)                    # 180 grados a 1,0 rad/s = ~3,1 s
         self.assertEqual(core.state, SEARCH_TURN)
-        _, w = core.update(self.inputs(edge=0.5, angle=math.pi), 6.0)
-        self.assertEqual(w, 0.5)
+        _, w = core.update(self.inputs(edge=0.5, angle=math.pi), 4.0)
+        self.assertEqual(w, 1.0)
         v, w = core.update(self.inputs(edge=1.2, angle=0.0), 7.5)
         self.assertEqual((core.state, v, w), (SEARCH_FORWARD, 0.15, 0.0))
         self.assertEqual(core.search_edge_turns, 1)
+
+    def test_giro_en_el_lugar_por_debajo_del_minimo_se_sube_a_min_turn(self):
+        # Configurado a 0,5 (no giraba en el piso): se acota a [min_turn 0,9, max_angular 1,0]
+        core = PerimeterCore(PerimeterParams(search_edge_spread_deg=0.0, search_turn_speed=0.5,
+                                             contact_turn_speed=0.5, corner_turn_speed=2.0), seed=1)
+        self.assertEqual((core.search_w, core.contact_w, core.corner_w), (0.9, 0.9, 1.0))
+        core.update(self.inputs(), 0.0)
+        _, w = core.update(self.inputs(edge=0.5, angle=math.pi), 1.0)
+        self.assertEqual(w, 0.9)
+        self.assertAlmostEqual(core.search_until, 1.0 + math.pi / 0.9)             # la duracion usa la velocidad efectiva
 
     def test_mirando_hacia_adentro_o_lejos_del_borde_no_gira(self):
         for edge, angle in ((0.8, 0.3), (0.8, -1.0), (2.0, math.pi), (1.0, math.pi)):

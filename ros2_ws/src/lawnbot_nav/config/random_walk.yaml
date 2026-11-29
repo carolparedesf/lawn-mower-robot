@@ -7,10 +7,13 @@ random_walk:
     sonar_center_enabled: true
     sonar_right_enabled: true
 
-    linear: 0.2                    # m/s
+    linear: 0.2                    # m/s (nav.launch.py lo pisa con auto_linear_speed)
     backup_speed: 0.15             # m/s
     backup_distance: 0.35          # m
-    turn_speed: 0.6                # rad/s
+    # Giro en el lugar como el seguidor: entre min_turn y max_angular (a 0,6 el robot no giraba en el piso)
+    turn_speed: 1.0                # rad/s
+    max_angular: 1.0
+    min_turn: 0.9
     turn_min_deg: 60.0             # giro al azar entre estos angulos tras un obstaculo o bumper
     turn_max_deg: 180.0
     # Tras el borde del cerco el giro apunta al CENTROIDE del cerco (necesita /geofence/polygon y la pose en

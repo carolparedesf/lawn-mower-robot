@@ -28,6 +28,8 @@ import random
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from lawnbot_nav.turn_limits import in_place_turn_speed
+
 SEARCH_FORWARD = 'SEARCH_FORWARD'
 SEARCH_ARC = 'SEARCH_ARC'
 SEARCH_TURN = 'SEARCH_TURN'
@@ -46,16 +48,21 @@ MIN_SONAR_ANGLE_DEG = 20.0
 @dataclass
 class PerimeterParams:
     side: str = 'right'                  # lado de la pared: 'left' o 'right'
+    # 0,15 y no la velocidad de los otros modos: sigue el borde por contacto y el bumper llega a 5 Hz; a 0,2 m/s el chasis
+    # choca entre dos lecturas (simulacion: 27-31 choques por vuelta al cuarto, 0 a 0,15). nav.launch.py: perimeter_linear_speed
     linear: float = 0.15                 # m/s
-    max_angular: float = 0.5             # rad/s
+    max_angular: float = 1.0             # rad/s: tope de cualquier giro
+    # Minimo efectivo de los giros en el lugar (contacto, esquina, busqueda): se acotan a [min_turn, max_angular]
+    min_turn: float = 0.9
 
     # ── Contacto con el bumper (modo base) ──
     seek_turn: float = 0.3               # rad/s: curva hacia la pared mientras no hay contacto
     contact_back_speed: float = 0.10     # m/s: retroceso recto al tocar (la cola no barre la pared)
     contact_back_distance: float = 0.10  # m
-    contact_turn_angle_deg: float = 15.0         # giro en el lugar para alejarse tras un contacto lateral
+    # 20 (antes 15): a 0,9-1,0 rad/s el giro de 15 grados dura una lectura de bumper y en la simulacion quedaba trabado
+    contact_turn_angle_deg: float = 20.0         # giro en el lugar para alejarse tras un contacto lateral
     front_contact_turn_angle_deg: float = 45.0   # idem tras un contacto frontal (esquina interior)
-    contact_turn_speed: float = 0.5      # rad/s
+    contact_turn_speed: float = 1.0      # rad/s, en el lugar
     # Si al girar el bumper sigue presionado (la cola roza la pared), avanza un poco en vez de empujar
     contact_unwedge_after_s: float = 1.0
     contact_forward_speed: float = 0.08  # m/s
@@ -73,7 +80,7 @@ class PerimeterParams:
     # ── Sonar central (esquina interior anticipada) ──
     use_center_sonar: bool = True
     obstacle_distance: float = 0.45
-    corner_turn_speed: float = 0.6
+    corner_turn_speed: float = 1.0       # rad/s, en el lugar
     corner_clear_ratio: float = 1.3
     corner_timeout_s: float = 8.0
     corner_back_distance: float = 0.12   # m: retroceso si se presiona el bumper lateral girando en una esquina
@@ -98,7 +105,7 @@ class PerimeterParams:
     search_speed: float = 0.15           # m/s
     search_timeout_s: float = 120.0      # tiempo total de la busqueda inicial antes de rendirse (perimeter_lost)
     search_edge_margin: float = 1.0      # m: a menos del borde del cerco y mirando hacia afuera, gira hacia adentro
-    search_turn_speed: float = 0.5       # rad/s del giro en el lugar
+    search_turn_speed: float = 1.0       # rad/s del giro en el lugar
     search_edge_spread_deg: float = 30.0   # variacion al azar (+-) sobre el giro exacto hacia el centroide
     search_edge_turn_min_deg: float = 120.0   # sin centroide/pose: giro al azar entre estos angulos
     search_edge_turn_max_deg: float = 180.0
@@ -130,6 +137,11 @@ class PerimeterCore:
         self.p = params
         self.rng = random.Random(seed)
         self.sign = 1.0 if params.side == 'left' else -1.0      # +1: la pared esta a la izquierda
+        # Giros en el lugar efectivos (turn_limits.py)
+        lim = lambda v: in_place_turn_speed(v, params.min_turn, params.max_angular)   # noqa: E731
+        self.contact_w = lim(params.contact_turn_speed)
+        self.corner_w = lim(params.corner_turn_speed)
+        self.search_w = lim(params.search_turn_speed)
         self.reset(0.0)
 
     @property
@@ -219,7 +231,7 @@ class PerimeterCore:
         if self.state == CONTACT_TURN:
             angle = (p.front_contact_turn_angle_deg if self.contact_kind == 'front'
                      else p.contact_turn_angle_deg)
-            if now - self.state_since >= math.radians(angle) / p.contact_turn_speed:
+            if now - self.state_since >= math.radians(angle) / self.contact_w:
                 self._set(FOLLOW, now)
                 self.lost_since = None
                 self.last_contact = now
@@ -227,7 +239,7 @@ class PerimeterCore:
                 self._set(CONTACT_FWD, now)
                 return p.contact_forward_speed, 0.0
             else:
-                return 0.0, -self.sign * p.contact_turn_speed
+                return 0.0, -self.sign * self.contact_w
         if self.state == CONTACT_FWD:
             if now - self.state_since >= p.contact_forward_time_s:
                 self._set(CORNER if self.prev_state == CORNER else FOLLOW, now)   # desde una esquina, sigue en ella
@@ -262,13 +274,13 @@ class PerimeterCore:
                 self._set(CORNER_BACK, now)
                 return -p.contact_back_speed, 0.0
             else:
-                return 0.0, -self.sign * p.corner_turn_speed
+                return 0.0, -self.sign * self.corner_w
         elif center_blocked and not contact and self.state in (FOLLOW, SEARCH_FORWARD, SEARCH_ARC, SEARCH_TURN):
             self.last_contact = now                       # una pared al frente tambien cuenta como borde encontrado
             self._set(CORNER, now)
             self.corner_since = now
             self.corner_backs = 0
-            return 0.0, -self.sign * p.corner_turn_speed
+            return 0.0, -self.sign * self.corner_w
 
         # Contacto: retrocede y se aleja. Si toca la cola (bumper trasero) no se puede retroceder:
         # al reves, se avanza para liberarla.
@@ -387,11 +399,11 @@ class PerimeterCore:
         p = self.p
         if self.state == SEARCH_TURN:
             if now < self.search_until:
-                return 0.0, self.search_turn_sign * p.search_turn_speed
+                return 0.0, self.search_turn_sign * self.search_w
             self.state = SEARCH_FORWARD
         if inp is not None and self._near_edge_facing_out(inp):
             self._start_edge_turn(inp, now)
-            return 0.0, self.search_turn_sign * p.search_turn_speed
+            return 0.0, self.search_turn_sign * self.search_w
         self.state = SEARCH_FORWARD
         return p.search_speed, 0.0
 
@@ -415,7 +427,7 @@ class PerimeterCore:
             self.search_turn_sign = self.rng.choice((-1.0, 1.0))
         self.search_edge_turns += 1
         self.state = SEARCH_TURN
-        self.search_until = now + magnitude / p.search_turn_speed
+        self.search_until = now + magnitude / self.search_w
 
     def _fail(self, reason: str, now: float):
         self.state = FAILED

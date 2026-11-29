@@ -20,6 +20,11 @@ def generate_launch_description():
     sonar_prefix = {'sonar_topic_prefix': ParameterValue(
         PythonExpression(["'sonar_filtered' if '", use_filter, "'.lower() == 'true' else 'sonar'"]), value_type=str)}
 
+    # Velocidad lineal de los modos automaticos (m/s): seguidor (auto_parallel), random_walk y la estimacion de tiempo de
+    # coverage_parallel. perimeter va aparte (perimeter_linear_speed): sigue el borde por contacto con el bumper a 5 Hz
+    auto_speed = ParameterValue(LaunchConfiguration('auto_linear_speed'), value_type=float)
+    perimeter_speed = {'linear': ParameterValue(LaunchConfiguration('perimeter_linear_speed'), value_type=float)}
+
     geofence_args = {
         'conversion_mode': ParameterValue(LaunchConfiguration('geofence_conversion_mode'), value_type=str),
         'datum_lat': ParameterValue(LaunchConfiguration('datum_lat'), value_type=float),
@@ -53,6 +58,8 @@ def generate_launch_description():
         DeclareLaunchArgument('vision_stub_grass_present', default_value='false'),
         DeclareLaunchArgument('vision', default_value='false'),
         DeclareLaunchArgument('use_waypoint_follower', default_value='true'),
+        DeclareLaunchArgument('auto_linear_speed', default_value='0.2'),
+        DeclareLaunchArgument('perimeter_linear_speed', default_value='0.15'),
 
         Node(package='lawnbot_nav', executable='mode_manager', name='mode_manager',
              output='screen', parameters=[cfg('mode_manager.yaml'), use_sim_time]),
@@ -69,20 +76,21 @@ def generate_launch_description():
              output='screen', parameters=[cfg('geofence.yaml'), geofence_args, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='coverage_parallel', name='coverage_parallel',
-             output='screen', parameters=[cfg('coverage.yaml'), use_sim_time]),
+             output='screen', parameters=[cfg('coverage.yaml'), {'est_linear': auto_speed}, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='waypoint_follower', name='waypoint_follower',
-             output='screen', parameters=[cfg('waypoint_follower_map.yaml'), use_sim_time],
+             output='screen', parameters=[cfg('waypoint_follower_map.yaml'), {'max_linear': auto_speed}, use_sim_time],
              condition=IfCondition(LaunchConfiguration('use_waypoint_follower'))),
 
         Node(package='lawnbot_nav', executable='random_walk', name='random_walk',
-             output='screen', parameters=[cfg('random_walk.yaml'), sonar_prefix, use_sim_time]),
+             output='screen', parameters=[cfg('random_walk.yaml'), {'linear': auto_speed}, sonar_prefix, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='imu_watchdog', name='imu_watchdog',
              output='screen', parameters=[cfg('imu_watchdog.yaml'), use_sim_time]),
 
         Node(package='lawnbot_nav', executable='perimeter', name='perimeter',
-             output='screen', parameters=[cfg('perimeter.yaml'), cfg('robot_geometry.yaml'), sonar_prefix, use_sim_time]),
+             output='screen', parameters=[cfg('perimeter.yaml'), cfg('robot_geometry.yaml'), perimeter_speed,
+                                          sonar_prefix, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='coverage_map', name='coverage_map',
              output='screen', parameters=[cfg('coverage_map.yaml'), cfg('robot_geometry.yaml'), sonar_prefix, use_sim_time]),
