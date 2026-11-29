@@ -1,0 +1,265 @@
+# RViz2 para ver el ROBOT REAL desde la laptop por WiFi (DDS). Ver docs/setup_rviz_remoto.md. Abrir con:
+#   verrobot && ros2 launch lawnbot_nav rviz_remoto.launch.py
+# No lanza nada en la Pi ni en la laptop salvo rviz2: los TF y /robot_description ya los publica la Pi
+# (robot_state_publisher). Las mallas salen de mow_simplified compilado en la laptop.
+# Fixed Frame: map (ekf_global publica map -> odom). Cambiarlo a odom para ver solo la odometria local (sin saltos del
+# GPS) o si ekf_global no corre. Sin la camara a proposito: por WiFi satura la red y la CPU de la Pi.
+# Los topics de alta frecuencia se piden best effort (no reenvia lo perdido por WiFi); los latched, transient local.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Selection
+    Name: Selection
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid (1 m)
+      Enabled: true
+      Reference Frame: <Fixed Frame>
+      Cell Size: 1
+      Plane Cell Count: 40
+      Color: 70; 70; 70
+      Alpha: 0.5
+      Value: true
+    - Class: rviz_default_plugins/RobotModel
+      Name: Robot (/robot_description)
+      Enabled: true
+      Alpha: 1
+      Collision Enabled: false
+      Visual Enabled: true
+      Description File: ""
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      TF Prefix: ""
+      Update Interval: 0
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: false
+      Show Axes: true
+      Show Arrows: false
+      Marker Scale: 0.4
+      Frame Timeout: 15
+      Update Interval: 0
+      Frames:
+        All Enabled: true
+      Value: true
+    - Class: rviz_default_plugins/Odometry
+      Name: Odometria local (/odometry/local, ekf_local)
+      Enabled: true
+      Keep: 100
+      Position Tolerance: 0.1
+      Angle Tolerance: 0.1
+      Covariance:
+        Value: false
+      Shape:
+        Value: Arrow
+        Alpha: 1
+        Color: 80; 160; 255
+        Shaft Length: 0.3
+        Shaft Radius: 0.02
+        Head Length: 0.1
+        Head Radius: 0.05
+      Topic:
+        Value: /odometry/local
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+        Filter size: 10
+      Value: true
+    - Class: rviz_default_plugins/Odometry
+      Name: Odometria global (/odometry/global, ekf_global)
+      Enabled: true
+      Keep: 100
+      Position Tolerance: 0.1
+      Angle Tolerance: 0.1
+      Covariance:
+        Value: false
+      Shape:
+        Value: Arrow
+        Alpha: 1
+        Color: 255; 140; 0
+        Shaft Length: 0.3
+        Shaft Radius: 0.02
+        Head Length: 0.1
+        Head Radius: 0.05
+      Topic:
+        Value: /odometry/global
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+        Filter size: 10
+      Value: true
+    - Class: rviz_default_plugins/Odometry
+      Name: GPS (/odometry/gps, navsat_transform)
+      Enabled: true
+      Keep: 30
+      Position Tolerance: 0.05
+      Angle Tolerance: 3.14
+      Covariance:
+        Value: true
+        Position:
+          Value: true
+          Alpha: 0.25
+          Color: 230; 60; 230
+          Scale: 1
+        Orientation:
+          Value: false
+      Shape:
+        Value: Axes
+        Axes Length: 0.3
+        Axes Radius: 0.03
+      Topic:
+        Value: /odometry/gps
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+        Filter size: 10
+      Value: true
+    - Class: rviz_default_plugins/Polygon
+      Name: Cerco (/geofence/polygon)
+      Enabled: true
+      Color: 60; 220; 60
+      Alpha: 1
+      Topic:
+        Value: /geofence/polygon
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Polygon
+      Name: Margen del aviso (/geofence/margin, inner_margin_m)
+      Enabled: true
+      Color: 255; 190; 0
+      Alpha: 1
+      Topic:
+        Value: /geofence/margin
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Modo paralelo (/coverage/markers, cerco, region de trabajo y ruta)
+      Enabled: true
+      Namespaces: {}
+      Topic:
+        Value: /coverage/markers
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Name: Ruta del seguidor (/follower/path)
+      Enabled: true
+      Color: 255; 255; 255
+      Alpha: 0.8
+      Line Style: Lines
+      Line Width: 0.03
+      Pose Style: None
+      Buffer Length: 1
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Topic:
+        Value: /follower/path
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Range
+      Name: Sonar izquierdo (/sonar_filtered/left)
+      Enabled: true
+      Color: 255; 255; 0
+      Alpha: 0.4
+      Buffer Length: 1
+      Topic:
+        Value: /sonar_filtered/left
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Range
+      Name: Sonar central (/sonar_filtered/center)
+      Enabled: true
+      Color: 255; 255; 0
+      Alpha: 0.4
+      Buffer Length: 1
+      Topic:
+        Value: /sonar_filtered/center
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Range
+      Name: Sonar derecho (/sonar_filtered/right)
+      Enabled: true
+      Color: 255; 255; 0
+      Alpha: 0.4
+      Buffer Length: 1
+      Topic:
+        Value: /sonar_filtered/right
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/PoseArray
+      Name: Obstaculos de la camara (/vision/obstacles, solo posiciones)
+      Enabled: true
+      Shape: Arrow (Flat)
+      Color: 255; 60; 60
+      Alpha: 1
+      Arrow Length: 0.2
+      Topic:
+        Value: /vision/obstacles
+        Depth: 5
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+      Value: true
+  Enabled: true
+  Global Options:
+    Fixed Frame: map
+    Frame Rate: 15
+    Background Color: 30; 30; 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Vista cenital
+      Target Frame: <Fixed Frame>
+      Scale: 40
+      X: 0
+      Y: 0
+      Angle: 0
+      Near Clip Distance: 0.01
+      Invert Z Axis: false
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: false
+  Height: 900
+  Width: 1400

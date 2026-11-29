@@ -260,6 +260,7 @@ Recibe `/geofence_raw` (el JSON de la app: `{"points":[{"lat":..,"lng":..}, ...]
 | Topic | Tipo | Contenido |
 |---|---|---|
 | `/geofence/polygon` | `PolygonStamped` (latched) | polígono en `map` para RViz; vacío si no hay cerco válido |
+| `/geofence/margin` | `PolygonStamped` (latched) | el cerco recortado `inner_margin_m` hacia adentro (franja del aviso `geofence_breach`), solo para RViz (`docs/setup_rviz_remoto.md`) |
 | `/geofence/inside` | `Bool` (10 Hz) | dentro del cerco, con histéresis (`hysteresis_in` = 5 lecturas para pasar a `true`, `hysteresis_out` = 2 para pasar a `false`) |
 | `/geofence/distance_to_edge` | `Float32` | distancia al borde: **positiva dentro, negativa fuera, `NaN` si se desconoce** |
 | `/geofence/status` | `String` (latched) | `NO_POLYGON`, `INVALID:<motivo>`, `WAITING_CONVERSION`, `NO_POSE`, `OK` |

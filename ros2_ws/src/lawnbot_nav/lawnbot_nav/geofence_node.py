@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cerco virtual: /geofence_raw (lat/lon de la app) -> poligono en `map` + dentro/fuera.
 
-Publica /geofence/polygon (PolygonStamped), /geofence/inside (Bool), /geofence/distance_to_edge
+Publica /geofence/polygon (PolygonStamped), /geofence/margin (PolygonStamped: el cerco recortado inner_margin_m hacia
+adentro, solo para verlo en RViz; latched, se publica al cambiar el cerco), /geofence/inside (Bool), /geofence/distance_to_edge
 (Float32, positiva dentro y negativa fuera, NaN si se desconoce) y /geofence/status (String).
 Con el robot a menos de inner_margin_m del borde durante breach_cycles lecturas seguidas (o ya
 afuera, de inmediato) avisa 'geofence:geofence_breach' por /nav/alert_in; es solo un aviso (llega a
@@ -32,6 +33,7 @@ from lawnbot_nav.geofence_logic import (ALERT_BREACH, STATUS_INVALID, STATUS_NO_
                                         drop_closing_vertex, lat_lon_to_local_xy,
                                         load_geofence, parse_geofence_json, save_geofence,
                                         signed_distance, validate_polygon)
+from lawnbot_nav.coverage_logic import inset_convex, signed_area
 from lawnbot_nav.node_utils import spin_with_cleanup
 from lawnbot_nav.odom_pose import DEFAULT_TOPIC as ODOM_TOPIC, OdomPose
 
@@ -106,6 +108,7 @@ class GeofenceNode(Node):
             self.client = self.create_client(FromLL, gp('service_name').value)
 
         self.polygon_pub = self.create_publisher(PolygonStamped, 'geofence/polygon', LATCHED)
+        self.margin_pub = self.create_publisher(PolygonStamped, 'geofence/margin', LATCHED)
         self.inside_pub = self.create_publisher(Bool, 'geofence/inside', 10)
         self.distance_pub = self.create_publisher(Float32, 'geofence/distance_to_edge', 10)
         self.status_pub = self.create_publisher(String, 'geofence/status', LATCHED)
@@ -287,6 +290,17 @@ class GeofenceNode(Node):
         if self.poly is not None and not self.stale:
             msg.polygon.points = [Point32(x=float(x), y=float(y), z=0.0) for x, y in self.poly]
         self.polygon_pub.publish(msg)
+        self.margin_pub.publish(self.margin_msg(msg.header))
+
+    def margin_msg(self, header):
+        """Franja del aviso geofence_breach: el cerco recortado inner_margin_m (vacio sin cerco o si no queda region)."""
+        msg = PolygonStamped()
+        msg.header = header
+        if self.poly is not None and not self.stale:
+            ccw = list(self.poly) if signed_area(self.poly) >= 0.0 else list(reversed(self.poly))
+            inner = inset_convex(ccw, self.breach.margin)
+            msg.polygon.points = [Point32(x=float(x), y=float(y), z=0.0) for x, y in inner]
+        return msg
 
     def publish_breach(self, distance):
         """geofence_breach se renueva en cada ciclo mientras dure (vence en safety_gate a los

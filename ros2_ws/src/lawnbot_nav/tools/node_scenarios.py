@@ -86,6 +86,15 @@ def run_geofence_datum():
     poly = last('geofence/polygon').polygon.points
     check(len(poly) == 4 and last('geofence/polygon').header.frame_id == 'map',
           'polygon publicado en map con 4 vertices')
+    margin = last('geofence/margin')
+    outer = [(p.x, p.y) for p in poly]
+    inner = [(p.x, p.y) for p in margin.polygon.points]
+    check(margin.header.frame_id == 'map' and len(inner) == 4
+          and all(abs(signed_distance_xy(q, outer) - 0.5) < 1e-6 for q in inner),
+          '/geofence/margin (RViz): el cerco recortado inner_margin_m = 0,5 m hacia adentro')
+    saved_poly, g.poly = g.poly, None
+    check(len(g.margin_msg(margin.header).polygon.points) == 0, '   sin cerco: margen vacio')
+    g.poly = saved_poly
     check(os.path.exists(persist), 'cerco guardado en disco (lat/lon)')
 
     R.set_pose('map', 'base_footprint', 10.0, 11.0)

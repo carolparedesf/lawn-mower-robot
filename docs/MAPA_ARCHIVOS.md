@@ -92,6 +92,8 @@ Corre en la Pi como servicio (`bridge.service`). Traduce los mensajes MQTT de la
 - `setup_usb.md`: nombres fijos para los puertos USB del ESP32 y del TF-mini (`/dev/esp32`, `/dev/tfmini`).
 - `setup_wifi.md`: cómo agregar una red WiFi a la Pi.
 - `setup_mapa.md`: cómo ver el robot en el mapa.
+- `setup_rviz_remoto.md`: cómo ver el robot real en RViz desde la laptop por WiFi (alias `verrobot`, qué revisar si no se
+  ve nada). Solo para diagnosticar.
 - `hardware/99-lawnbot-serial.rules`: la regla udev que se copia a la Pi (ver `setup_usb.md`).
 
 ### `firmware/` — programa del ESP32
@@ -181,7 +183,10 @@ Cadena de las órdenes de movimiento: algoritmos y app → `twist_mux` (elige po
 **Launch**
 - `launch/nav.launch.py`: **arranca toda la navegación**: modos, `twist_mux`, `safety_gate`, cerco, mapa de
   cobertura, cuchilla, eventos y, opcional, la visión (`vision:=true`).
-- `launch/waypoint_follower.launch.py`: arranca el seguidor de rutas (`config:=map` en el robot).
+- `launch/waypoint_follower.launch.py`: arranca el seguidor de rutas por separado (en el robot ya lo lanza
+  `nav.launch.py`).
+- `launch/rviz_remoto.launch.py`: abre solo RViz en la laptop con `robot_real.rviz` para ver el robot real por WiFi;
+  antes revisa que el dominio sea el 42 (ver `docs/setup_rviz_remoto.md`).
 - `launch/sim_world.launch.py`: robot simulado con sonares y bumpers en un mundo con paredes, para probar sin
   hardware.
 - `launch/follower_sim.launch.py`: prueba del seguidor con un robot simulado simple.
@@ -234,6 +239,8 @@ etc.). Además:
 - `robot_geometry.yaml`: ángulo de los sonares y separación de las ruedas (compartido por varios nodos).
 - `waypoint_follower_map.yaml`: seguidor en el robot real; `waypoint_follower.yaml`: con un cuadrado de ejemplo.
 - `sim_room.yaml`, `sim_field.yaml`, `sim.rviz`: mundos del simulador y la vista de RViz.
+- `robot_real.rviz`: la vista de RViz del robot real (modelo, TF, odometrías, GPS, cerco y margen, ruta, sonares);
+  sin la cámara.
 
 **Herramientas (`tools/`)**
 - `fake_ros.py` + `node_scenarios.py`: prueban los nodos completos sin ROS instalado (escenarios).
