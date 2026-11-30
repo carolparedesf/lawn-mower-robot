@@ -20,7 +20,7 @@ from std_msgs.msg import Bool, String
 from lawnbot_nav.safety_logic import (ALERT_OUTSIDE_FENCE, SafetyParams, SafetyState, SonarLimiter,
                                       apply_safety, fence_alert, fence_blocks_motion, ignored_sonars,
                                       clamp_magnitude, imu_blocks_motion, merge_alerts, parse_alert_in,
-                                      speed_cap_for_test_mode)
+                                      speed_cap_for_test_mode, StartBoostWindow)
 
 LATCHED = QoSProfile(
     history=HistoryPolicy.KEEP_LAST, depth=1,
@@ -58,6 +58,10 @@ class SafetyGate(Node):
         self.declare_parameter('mode_timeout', 3.0)
         # Modo prueba (/nav/global_mode 'test'): tope de la velocidad lineal en los submodos automaticos (manual sin tope extra)
         self.declare_parameter('test_max_linear', 0.2)
+        # Impulso de arranque de los algoritmos (/nav/start_boost): sin rampa de liberacion de sonares y, en modo prueba,
+        # hasta start_boost_max_linear, por como mucho start_boost_max_time desde que empieza
+        self.declare_parameter('start_boost_max_linear', 0.5)
+        self.declare_parameter('start_boost_max_time', 1.0)
         # Freno por cerco en modos automaticos; /geofence/inside sin llegar en este tiempo [s] cuenta como afuera
         self.declare_parameter('geofence_brake', True)
         self.declare_parameter('geofence_timeout', 1.0)
@@ -129,6 +133,11 @@ class SafetyGate(Node):
         self.test_cap_on = False
         self.test_max_linear = self.get_parameter('test_max_linear').value
         self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
+        self.boost_cap = self.get_parameter('start_boost_max_linear').value
+        self.boost_window = StartBoostWindow(self.get_parameter('start_boost_max_time').value)
+        self.boost_on = False
+        self.create_subscription(Bool, 'nav/start_boost',
+                                 lambda m: self.boost_window.on_signal(bool(m.data), time.monotonic()), 10)
         self.create_subscription(Bool, 'geofence/inside', self.on_inside, 10)
         self.create_subscription(String, 'geofence/status', self.on_fence_status, LATCHED)
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
@@ -237,15 +246,20 @@ class SafetyGate(Node):
         external = {src: (alert, now - t) for src, (alert, t) in self.external_alerts.items()}
         active = {alert for alert, age in external.values() if age <= self.alert_ttl}
         state = self.build_state(now, active)
-        cap = speed_cap_for_test_mode(self.global_mode, self.active_mode, now - self.mode_time <= self.mode_timeout,
-                                   self.test_max_linear)
+        mode_fresh = now - self.mode_time <= self.mode_timeout
+        boost = self.boost_window.active(now, self.active_mode, mode_fresh)
+        if boost != self.boost_on:
+            self.boost_on = boost
+            self.get_logger().info('impulso de arranque: sin rampa de sonares' if boost else 'impulso de arranque terminado')
+        cap = speed_cap_for_test_mode(self.global_mode, self.active_mode, mode_fresh, self.test_max_linear,
+                                      boost, self.boost_cap)
         if (cap is not None) != self.test_cap_on:
             self.test_cap_on = cap is not None
             self.get_logger().info(f'modo prueba: velocidad lineal hasta {cap} m/s' if cap is not None
                                    else 'sin tope extra de velocidad del modo prueba')
         if cap is not None:
             v_cmd = clamp_magnitude(v_cmd, cap)
-        v, w, local_alert = apply_safety(v_cmd, w_cmd, state, self.params, limiter=self.limiter, now=now)
+        v, w, local_alert = apply_safety(v_cmd, w_cmd, state, self.params, limiter=self.limiter, now=now, boost=boost)
         if fence_alert(state.outside_fence_auto, self.inside, now - self.inside_time, self.fence_status,
                        self.geofence_timeout):
             external['safety_gate:geofence'] = (ALERT_OUTSIDE_FENCE, 0.0)

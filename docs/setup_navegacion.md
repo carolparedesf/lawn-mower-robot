@@ -210,27 +210,34 @@ así queda en 0 y el robot pivotea sobre ella (radio 0,18 m). Los ángulos girad
 ros2 launch lawnbot_nav nav.launch.py arc_turn:=true
 ```
 
-**Impulso de arranque (`auto_start_boost:=true`, apagado por defecto; `start_boost.py`).** En los submodos automáticos, al pasar
-de quieto (orden lineal ≤ 0,01 durante 0,3 s: parado, girando en el lugar o retrocediendo) a avanzar, se pide
-`auto_start_boost_speed` (0,5 m/s) durante `auto_start_boost_time` (0,8 s) y después la velocidad normal (`auto_linear_speed`).
+**Impulso de arranque (`start_boost.py`, ACTIVO por defecto en `nav.launch.py`; `auto_start_boost:=false` lo apaga).** En los
+submodos automáticos, cada vez que pasan de quieto (orden lineal ≤ 0,01 durante 0,2 s: al activarse el modo, parado, girando en
+el lugar o retrocediendo) a avanzar, se pide `auto_start_boost_speed` (0,5 m/s) durante `auto_start_boost_time` (0,8 s) y después
+el crucero (`auto_linear_speed` **0,3**; el perimetral 0,15). El seguidor no lo aplica a menos de 0,15 m del waypoint
+(`auto_start_boost_min_goal_dist`: en el cambio de línea de 0,27 m lo pasaría de largo).
+Mientras dura, el algoritmo publica `/nav/start_boost` true y `safety_gate` **no aplica su rampa de liberación de sonares** y, en
+MODO PRUEBA, deja pasar el impulso por encima de `test_max_linear` (**0,3**) hasta `start_boost_max_linear` (0,5), como mucho
+`start_boost_max_time` (1 s) por impulso. Bloqueo y escalado por sonar, bumpers, cerco, timeouts e IMU frenan igual durante el
+impulso; en manual no cambia nada.
 Solo en las fases de crucero: seguidor en `drive`, `random_walk` en `FORWARD` y `perimeter` en `SEARCH_FORWARD` (en `FOLLOW`
 no: tras cada contacto curva hacia la pared y a 0,5 m/s la golpearía). La angular no cambia y todo pasa por `safety_gate`
-(sonares, bumpers, cerco, `max_linear` 0,5, su rampa al arrancar y, en MODO PRUEBA, `test_max_linear` 0,2: ahí el impulso
-queda en 0,2 salvo que se suba ese tope). El firmware tiene además su propio impulso por rueda (`firmware/MOW_TASKS.md`).
+(sonares, bumpers, cerco, timeouts, `max_linear` 0,5). El firmware tiene además su propio impulso por rueda
+(`firmware/MOW_TASKS.md`).
 
 ```bash
-ros2 launch lawnbot_nav nav.launch.py auto_start_boost:=true auto_linear_speed:=0.3
+ros2 launch lawnbot_nav nav.launch.py                           # impulso activo, crucero 0,3
+ros2 launch lawnbot_nav nav.launch.py auto_start_boost:=false   # sin impulso
 ```
 
 **Velocidad lineal de los modos automáticos** (argumentos de `nav.launch.py`, pisan las YAML):
-- `auto_linear_speed` (0,2 m/s): `max_linear` del seguidor (`auto_parallel`), `linear` de `random_walk` y `est_linear` (la estimación de
+- `auto_linear_speed` (0,3 m/s por defecto; antes 0,2): `max_linear` del seguidor (`auto_parallel`), `linear` de `random_walk` y `est_linear` (la estimación de
   tiempo) de `coverage_parallel`.
 - `perimeter_linear_speed` (0,15 m/s): `perimeter` va aparte. Sigue el borde por contacto y el bumper llega a 5 Hz: a 0,2 m/s el chasis
   choca entre dos lecturas (simulación de la vuelta al cuarto: 27-31 choques a 0,2, ninguno a 0,15). Con el giro a 1,0 rad/s el giro
   tras un contacto lateral pasó de 15 a 20 grados (con 15 duraba una sola lectura de bumper y en el campo simulado quedaba trabado).
 
 ```bash
-ros2 launch lawnbot_nav nav.launch.py auto_linear_speed:=0.3       # p. ej. para probar 0,3 m/s
+ros2 launch lawnbot_nav nav.launch.py auto_linear_speed:=0.2       # p. ej. para volver a 0,2 m/s
 ```
 
 **Cuánto tarda el modo paralelo en un cerco de 20 × 20 m** (margen 1 m, ancho de corte 0,30 m con 10 % de solape: 68 líneas a 0,269 m,
@@ -377,7 +384,7 @@ en `robot/status`; la app muestra el cartel **"MODO PRUEBA – sin cerco GPS"** 
   + IMU, sin GPS): a lo largo del rumbo del robot, con el borde de atrás `test_back` (0,5 m) detrás de él. `/geofence/polygon`
   sale en `odom` y `inside` / `distance_to_edge` / `geofence_breach` se miden contra el rectángulo: **no hay** `WAITING_CONVERSION`
   ni `NO_POSE` por el GPS, pero sí `NO_POSE` si deja de llegar la odometría.
-  - `safety_gate` frena al salir del rectángulo (misma regla) y limita la lineal a `test_max_linear` (0,2 m/s) **solo en los
+  - `safety_gate` frena al salir del rectángulo (misma regla) y limita la lineal a `test_max_linear` (0,3 m/s; el impulso de arranque pasa con 0,5 en su ventana) **solo en los
     submodos automáticos**; en manual sin tope extra (para probar la tracción).
   - La cuchilla se apaga fuera del rectángulo (`fuera_del_cerco` contra el rectángulo local).
   - Siguen siempre: e-stop, bumpers, sonares, levantado, vuelco, timeouts de sensores y el apagado de la cuchilla por ellos.

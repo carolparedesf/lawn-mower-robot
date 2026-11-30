@@ -97,8 +97,11 @@ class SonarLimiter:
         self.factor = 1.0
         self.last_time = None
 
-    def update(self, now: float, readings, params: SafetyParams, force_zero: bool = False):
-        """readings: lista de (nombre o None, distancia). Devuelve (factor, stop_hit, near_hit)."""
+    def update(self, now: float, readings, params: SafetyParams, force_zero: bool = False, no_ramp: bool = False):
+        """readings: lista de (nombre o None, distancia). Devuelve (factor, stop_hit, near_hit).
+
+        no_ramp: durante el impulso de arranque de un algoritmo el factor sube de inmediato al que permiten los sonares
+        (sin la rampa de liberacion). Bajar, bloquear y la histeresis siguen igual."""
         raw = 1.0
         stop_hit = near_hit = False
         blocked: Dict[object, bool] = {}
@@ -127,7 +130,7 @@ class SonarLimiter:
             self.factor = 0.0
         elif raw <= self.factor:
             self.factor = raw                                  # baja de inmediato
-        elif params.sonar_release_accel > 0.0 and params.max_linear > 0.0:
+        elif params.sonar_release_accel > 0.0 and params.max_linear > 0.0 and not no_ramp:
             rate = params.sonar_release_accel / params.max_linear
             self.factor = min(raw, self.factor + rate * dt)
         else:
@@ -136,7 +139,7 @@ class SonarLimiter:
 
 
 def apply_safety(v: float, w: float, state: SafetyState, params: SafetyParams,
-                 limiter: Optional[SonarLimiter] = None, now: float = 0.0):
+                 limiter: Optional[SonarLimiter] = None, now: float = 0.0, boost: bool = False):
     """Devuelve (v, w, alerta). |v_out| <= |v_in| y |w_out| <= |w_in| siempre.
 
     Sin `limiter` las reglas de sonar son instantaneas y sin estado; con un SonarLimiter (el safety_gate lo usa)
@@ -149,7 +152,7 @@ def apply_safety(v: float, w: float, state: SafetyState, params: SafetyParams,
                 else [(None, d) for d in state.sonar_ranges])
     forced = state.front_pressed or state.stale
     if limiter is not None:
-        forward_factor, stop_hit, near_hit = limiter.update(now, readings, params, force_zero=forced)
+        forward_factor, stop_hit, near_hit = limiter.update(now, readings, params, force_zero=forced, no_ramp=boost)
     else:
         forward_factor = 1.0
         stop_hit = near_hit = False
@@ -240,15 +243,47 @@ def ignored_sonars(ignore_sides: bool, mode, mode_fresh: bool) -> Tuple[str, ...
     return ()
 
 
-def speed_cap_for_test_mode(global_mode, mode, mode_fresh: bool, cap: float) -> Optional[float]:
+def speed_cap_for_test_mode(global_mode, mode, mode_fresh: bool, cap: float, boost: bool = False,
+                            boost_cap: float = 0.0) -> Optional[float]:
     """Tope extra de la velocidad lineal en MODO PRUEBA (global_mode 'test'): `cap` m/s salvo en manual vigente (ahi
     la persona maneja y prueba la traccion). Con el modo viejo o desconocido tambien se aplica (falla segura).
+    Durante el impulso de arranque reconocido (`boost`) el tope sube a max(cap, boost_cap).
     None = sin tope extra (modo GPS, o cap <= 0)."""
     if global_mode != 'test' or cap <= 0.0:
         return None
     if mode_fresh and mode == 'manual':
         return None
-    return cap
+    return max(cap, boost_cap) if boost else cap
+
+
+class StartBoostWindow:
+    """safety_gate: reconoce el impulso de arranque de un algoritmo (/nav/start_boost true mientras dura).
+
+    Vale solo si el aviso es reciente (ttl), el submodo vigente es automatico y no pasaron mas de max_time desde que
+    empezo (un aviso trabado en true no habilita nada para siempre: hay que volver a false para otro impulso). Lo unico que
+    habilita es saltear la rampa de liberacion de los sonares y, en MODO PRUEBA, el tope del impulso. Nada mas."""
+
+    def __init__(self, max_time: float = 1.0, ttl: float = 0.3):
+        self.max_time = max_time
+        self.ttl = ttl
+        self.last_true: Optional[float] = None
+        self.onset: Optional[float] = None
+
+    def on_signal(self, active: bool, now: float) -> None:
+        if active:
+            if self.onset is None or self.last_true is None or now - self.last_true > self.ttl:
+                self.onset = now
+            self.last_true = now
+        else:
+            self.last_true = None
+            self.onset = None
+
+    def active(self, now: float, mode, mode_fresh: bool) -> bool:
+        if self.last_true is None or self.onset is None:
+            return False
+        if not mode_fresh or mode not in AUTOMATIC_MODES:
+            return False
+        return now - self.last_true <= self.ttl and now - self.onset <= self.max_time
 
 
 def parse_alert_in(text: str):

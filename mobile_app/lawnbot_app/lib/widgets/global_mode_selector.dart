@@ -68,7 +68,7 @@ class GlobalModeSelector extends StatelessWidget {
           '(por defecto 4 × 4 m) delante de donde está ahora, medido con la '
           'odometría.\n\n'
           'Siguen activos: parada de emergencia, bumpers, sonares, levantado, '
-          'vuelco y timeouts de sensores. Los modos automáticos van a 0,2 m/s.\n\n'
+          'vuelco y timeouts de sensores. Los modos automáticos van hasta 0,3 m/s (0,5 solo en el impulso de arranque).\n\n'
           'El robot se detiene: después elegí el modo de nuevo.',
         ),
         actions: [

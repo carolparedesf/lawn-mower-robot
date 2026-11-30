@@ -27,7 +27,7 @@ from lawnbot_nav.random_walk_logic import (FORWARD, RandomWalkCore, RandomWalkIn
                                            RandomWalkParams)
 from lawnbot_nav.sensor_cache import (BUMPER_BACK, BUMPER_FRONT, SONARS,
                                       SensorCache)
-from lawnbot_nav.start_boost import StartBoost, declare_boost_params
+from lawnbot_nav.start_boost import BoostNotifier, StartBoost, declare_boost_params
 from lawnbot_nav.global_mode import FENCE_FRAME, TEST, fence_frame
 from lawnbot_nav.tf_utils import lookup_pose
 
@@ -89,6 +89,9 @@ class RandomWalk(Node):
         self.last_alert_pub = 0.0
 
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
+        # Impulso de arranque en curso, para safety_gate (rampa de sonares y tope del modo prueba)
+        self.boost_note = BoostNotifier(lambda a: self.boost_pub.publish(Bool(data=a)))
+        self.boost_pub = self.create_publisher(Bool, 'nav/start_boost', 10)
         self.alert_pub = self.create_publisher(String, 'nav/alert_in', 10)
         # Solo mientras auto_random esta activo: sensores, distancia al cerco, TF y el timer de 20 Hz
         fast = [Sub(Range, f'{gp("sonar_topic_prefix").value}/{s}', lambda m, s=s: self.on_sonar(s, m),
@@ -185,6 +188,7 @@ class RandomWalk(Node):
         if active:
             v, w = self.core.update(self.build_inputs(now), now)
             v, w = self.boost.apply(v, w, now, self.core.state == FORWARD)
+            self.boost_note.update(self.boost.active)
             cmd = Twist()
             cmd.linear.x = float(v)
             cmd.angular.z = float(w)
@@ -192,6 +196,7 @@ class RandomWalk(Node):
             self.set_alert(self.core.alert, now)
         elif self.zeros_pending > 0:
             self.zeros_pending -= 1
+            self.boost_note.update(False)
             self.pub.publish(Twist())
         else:
             self.res.stop()                      # inactivo y ceros enviados: deja de recibir y de despertar

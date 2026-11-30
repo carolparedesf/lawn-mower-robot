@@ -72,7 +72,7 @@ class RectangleTests(unittest.TestCase):
         g = cfg('geofence.yaml', 'geofence_node')
         self.assertEqual((g['test_width'], g['test_length'], g['test_back']), (4.0, 4.0, 0.5))
         self.assertEqual(g['test_pose_topic'], 'odometry/local')
-        self.assertEqual(cfg('safety_gate.yaml', 'safety_gate')['test_max_linear'], 0.2)
+        self.assertEqual(cfg('safety_gate.yaml', 'safety_gate')['test_max_linear'], 0.3)
         self.assertEqual(cfg('coverage.yaml', 'coverage_parallel')['test_margin'], 0.5)
         self.assertEqual(cfg('random_walk.yaml', 'random_walk')['test_edge_distance'], 0.8)
         self.assertIs(cfg('waypoint_follower_map.yaml', 'waypoint_follower')['follow_global_mode'], True)

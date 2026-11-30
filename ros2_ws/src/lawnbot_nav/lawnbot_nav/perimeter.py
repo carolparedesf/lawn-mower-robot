@@ -24,7 +24,7 @@ from lawnbot_nav.geofence_logic import polygon_centroid
 from lawnbot_nav.node_utils import spin_with_cleanup
 from lawnbot_nav.perimeter_logic import (SEARCH_FORWARD, PerimeterCore, PerimeterInputs,
                                          PerimeterParams)
-from lawnbot_nav.start_boost import StartBoost, declare_boost_params
+from lawnbot_nav.start_boost import BoostNotifier, StartBoost, declare_boost_params
 from lawnbot_nav.robot_geometry import CORNER_SONAR_ANGLE_DEG
 from lawnbot_nav.sensor_cache import (BUMPER_BACK, BUMPER_FRONT, SONARS,
                                       SensorCache)
@@ -96,6 +96,9 @@ class Perimeter(Node):
         self.last_alert_pub = 0.0
 
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
+        # Impulso de arranque en curso, para safety_gate (rampa de sonares y tope del modo prueba)
+        self.boost_note = BoostNotifier(lambda a: self.boost_pub.publish(Bool(data=a)))
+        self.boost_pub = self.create_publisher(Bool, 'nav/start_boost', 10)
         self.alert_pub = self.create_publisher(String, 'nav/alert_in', 10)
         # Solo mientras auto_perimeter esta activo (CPU de la Pi, ver active_resources.py): sensores, distancia al
         # cerco, TF y el timer de 20 Hz. Al activarse espera el primer dato de cada sensor y la pose antes de arrancar.
@@ -197,6 +200,7 @@ class Perimeter(Node):
             # Solo buscando el borde derecho (SEARCH_FORWARD). En FOLLOW no: despues de cada giro por contacto curva hacia la
             # pared, y a 0,5 m/s el chasis la golpearia entre dos lecturas del bumper (5 Hz). Nunca en contactos ni esquinas
             v, w = self.boost.apply(v, w, now, self.core.state == SEARCH_FORWARD)
+            self.boost_note.update(self.boost.active)
             cmd = Twist()
             cmd.linear.x = float(v)
             cmd.angular.z = float(w)
@@ -204,6 +208,7 @@ class Perimeter(Node):
             self.set_alert(self.core.alert, now)
         elif self.zeros_pending > 0:
             self.zeros_pending -= 1
+            self.boost_note.update(False)
             self.pub.publish(Twist())
         else:
             self.res.stop()                      # inactivo y ceros enviados: deja de recibir y de despertar

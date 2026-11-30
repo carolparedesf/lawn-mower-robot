@@ -2430,10 +2430,10 @@ def run_follower_map():
           and "DeclareLaunchArgument('use_waypoint_follower', default_value='true')" in launch
           and "IfCondition(LaunchConfiguration('use_waypoint_follower'))" in launch,
           'nav.launch.py lanza waypoint_follower con config map (use_waypoint_follower:=false lo apaga)')
-    check("DeclareLaunchArgument('auto_linear_speed', default_value='0.2')" in launch
+    check("DeclareLaunchArgument('auto_linear_speed', default_value='0.3')" in launch
           and launch.count("{'max_linear': auto_speed}") == 1 and launch.count("{'linear': auto_speed}") == 1
           and launch.count("{'est_linear': auto_speed}") == 1,
-          'nav.launch.py: auto_linear_speed (0,2) llega al seguidor, a random_walk y a la estimacion de coverage_parallel')
+          'nav.launch.py: auto_linear_speed (0,3) llega al seguidor, a random_walk y a la estimacion de coverage_parallel')
     check("DeclareLaunchArgument('perimeter_linear_speed', default_value='0.15')" in launch and 'perimeter_speed,' in launch,
           '   perimeter con su propia velocidad (perimeter_linear_speed 0,15)')
 
@@ -2794,7 +2794,7 @@ def run_global_mode():
     gate.subs['nav/global_mode'](R.String('test'))
     for mode in ('auto_random', 'auto_parallel', 'auto_perimeter'):
         gate.subs['nav/active_mode'](R.String(mode))
-        check(abs(gate_drive(0.4) - 0.2) < 1e-9, f'PRUEBA en {mode}: 0,4 m/s -> 0,2 (test_max_linear)')
+        check(abs(gate_drive(0.4) - 0.3) < 1e-9, f'PRUEBA en {mode}: 0,4 m/s -> 0,3 (test_max_linear)')
     gate.subs['nav/active_mode'](R.String('manual'))
     check(abs(gate_drive(0.45) - 0.45) < 1e-9, 'PRUEBA en manual: 0,45 m/s pasa (sin tope extra, decision d)')
     gate.subs['nav/active_mode'](R.String('auto_random'))
@@ -2938,7 +2938,7 @@ def run_global_mode():
     check(rw.frame_id == 'odom' and rw.centroid is not None, 'sin GPS: random_walk recibe el rectangulo en odom')
     check(dmin > 0.0 and len(cells) >= 20,
           f'240 s en auto_random rebotando en el rectangulo: nunca sale (minimo {dmin:.2f} m del borde), {len(cells)} celdas de 0,5 m')
-    check(loop['vmax'] <= 0.2 + 1e-9, f'   velocidad lineal maxima {loop["vmax"]:.2f} m/s (tope 0,2 del modo prueba)')
+    check(loop['vmax'] <= 0.3 + 1e-9, f'   velocidad lineal maxima {loop["vmax"]:.2f} m/s (tope 0,3 del modo prueba)')
 
     # un algoritmo que empuja derecho hacia afuera: safety_gate lo frena al salir del rectangulo
     rw.subs['nav/active_mode'](R.String('stop'))
@@ -2966,19 +2966,21 @@ def run_start_boost():
     cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
     load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
     launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
-    check("DeclareLaunchArgument('auto_start_boost', default_value='false')" in launch
+    check("DeclareLaunchArgument('auto_start_boost', default_value='true')" in launch
+          and "DeclareLaunchArgument('auto_linear_speed', default_value='0.3')" in launch
+          and "DeclareLaunchArgument('perimeter_linear_speed', default_value='0.15')" in launch
           and "DeclareLaunchArgument('auto_start_boost_speed', default_value='0.5')" in launch
           and "DeclareLaunchArgument('auto_start_boost_time', default_value='0.8')" in launch
           and launch.count('start_boost, use_sim_time') == 3,
-          'nav.launch.py: auto_start_boost (false), _speed 0,5 y _time 0,8 llegan al seguidor, random_walk y perimeter')
+          'nav.launch.py: impulso ACTIVO por defecto (0,5 por 0,8 s), crucero 0,3 (perimetral 0,15), a los tres algoritmos')
     check(not make(RandomWalk, **load('random_walk.yaml', 'random_walk')).boost.p.enabled,
-          '   apagado por defecto')
+          '   (el nodo solo, sin nav.launch.py, lo trae apagado)')
     boost = dict(auto_start_boost=True, auto_start_boost_speed=0.5, auto_start_boost_time=0.8)
 
     # ── random_walk en lazo cerrado con safety_gate y fake_robot (campo, modo GPS) ──
     field = load('sim_field.yaml', 'fake_robot')
     robot_node = make(FakeRobot, **dict(field, x=15.0, y=15.0, yaw=0.0))
-    rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), seed=4, **boost))
+    rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), seed=4, linear=0.3, **boost))   # como nav.launch.py
     gate = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
     fake_tick, sensors_tick, rw_tick, gate_tick = robot_node.timer(0.02), robot_node.timer(0.2), rw.timer(0.05), gate.timer(0.05)
     st = {'sent': {}, 'next_s': 0.0, 'next_c': R.MONO['t'], 'mode_t': -1, 'log': [], 'rwlog': [], 'gap': 99.0}
@@ -3014,6 +3016,8 @@ def run_start_boost():
         if t >= st['next_c']:
             st['next_c'] += 0.05
             rw_tick()
+            for m in new(rw.pubs['nav/start_boost'], 'boost'):
+                gate.subs['nav/start_boost'](m)                   # el aviso del impulso llega al gate
             for m in new(rw.pubs['cmd_vel_random'], 'rw'):
                 st['rwlog'].append((t, rw.core.state, m.linear.x))
                 gate.subs['cmd_vel_mux'](m)
@@ -3042,22 +3046,123 @@ def run_start_boost():
           f'(al activarse y despues de cada giro: {turns} giros)')
     check(boosted_states == {FORWARD}, '   solo avanzando (FORWARD): nunca retrocediendo ni girando')
     after = [v for t, s_, v in log if s_ == FORWARD and all(not (a <= t <= b + 1e-9) for a, b in runs)]
-    check(after and all(v <= 0.2 + 1e-9 for v in after), '   fuera del impulso la velocidad normal (0,2)')
+    check(after and all(v <= 0.3 + 1e-9 for v in after), '   fuera del impulso la velocidad normal (0,3)')
+    gate_log = st['log']
+    full = [all(abs(v - 0.5) < 1e-9 for t, _, v in gate_log if a + 0.06 <= t <= b + 0.01) for a, b in runs]
+    check(all(full), f'safety_gate deja pasar el 0,5 completo en los {len(runs)} impulsos (sin su rampa), al activarse incluido')
+    gate_after = [v for t, s_, v in gate_log if all(not (a <= t <= b + 0.1) for a, b in runs)]
+    check(max(gate_after) <= 0.3 + 1e-9, '   fuera de los impulsos /cmd_vel no pasa de 0,3')
     check(any(s_ == BACKUP for _, s_, _ in log), '   (hubo retrocesos y giros en el recorrido)')
     gate_out = [v for _, _, v in st['log']]
     check(any(abs(v - 0.5) < 1e-9 for v in gate_out), '   y el impulso pasa por safety_gate (max_linear 0,5)')
     check(st['gap'] > 0.03 and max(gate_out) <= 0.5 + 1e-9,
           f'   nunca toca una pared ni un obstaculo (minimo {st["gap"]:.2f} m) y nunca pasa de 0,5')
 
-    # el tope del modo prueba sigue mandando en los automaticos
+    # MODO PRUEBA: crucero hasta 0,3 (test_max_linear) y el impulso de 0,5 pasa en su ventana
     gate.subs['nav/global_mode'](R.String('test'))
-    st['log'] = []
-    rw.subs['nav/active_mode'](R.String('stop'))
-    for _ in range(int(2.0 / 0.02)):
+    st['log'], st['rwlog'] = [], []
+    for _ in range(int(60.0 / 0.02)):
         step()
-    for _ in range(int(20.0 / 0.02)):
-        step()
-    check(max(v for _, _, v in st['log']) <= 0.2 + 1e-9, 'en MODO PRUEBA safety_gate limita el impulso a 0,2 (test_max_linear)')
+    runs_t, cur = [], None
+    for t, _, v in st['rwlog']:
+        if abs(v - 0.5) < 1e-9:
+            cur = [t, t] if cur is None else [cur[0], t]
+        elif cur is not None:
+            runs_t.append(cur)
+            cur = None
+    in_win = [v for t, _, v in st['log'] if any(a + 0.06 <= t <= b + 0.01 for a, b in runs_t)]
+    out_win = [v for t, _, v in st['log'] if all(not (a <= t <= b + 0.1) for a, b in runs_t)]
+    check(runs_t and in_win and all(abs(v - 0.5) < 1e-9 for v in in_win),
+          f'MODO PRUEBA: el impulso de 0,5 pasa entero ({len(runs_t)} impulsos en 60 s)')
+    check(max(out_win) <= 0.3 + 1e-9, '   y el crucero queda en 0,3 (test_max_linear)')
+
+    # ── el impulso no saltea ninguna proteccion del gate ──
+    g = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
+    g_tick = g.timer(0.05)
+    gs = {'sonar': 1.5, 'front': False, 'inside': True, 'mute': False, 'boost': True}
+
+    def g_drive(seconds, v=0.5):
+        for _ in range(int(round(seconds / 0.05))):
+            R.advance(0.05)
+            tw = R.Twist()
+            tw.linear.x = v
+            g.subs['cmd_vel_mux'](tw)
+            g.subs['nav/active_mode'](R.String('auto_random'))
+            g.subs['geofence/status'](R.String('OK'))
+            g.subs['geofence/inside'](R.Bool(gs['inside']))
+            if gs['boost'] is not None:
+                g.subs['nav/start_boost'](R.Bool(gs['boost']))
+            if not gs['mute']:
+                for n in ('left', 'center', 'right'):
+                    g.subs[f'sonar/{n}'](R.Range(gs['sonar'] if n == 'center' else 1.5))
+            for b in ('bumper/B1_front_left', 'bumper/B2_front_right'):
+                g.subs[b](R.Bool(gs['front'] and b.endswith('left')))
+            g_tick()
+        return g.pubs['cmd_vel'].last.linear.x
+
+    gs['boost'] = False
+    g_drive(0.5)
+    gs['sonar'] = 0.08
+    g_drive(0.5)                                            # obstaculo: bloqueado
+    gs['sonar'] = 1.5
+    v_noboost = g_drive(0.1)
+    check(v_noboost < 0.2, f'sin impulso, al despejarse un obstaculo la rampa del gate sube de a poco ({v_noboost:.2f} m/s)')
+    gs['sonar'] = 0.08
+    g_drive(0.5)
+    gs['sonar'] = 1.5
+    gs['boost'] = True
+    check(abs(g_drive(0.1) - 0.5) < 1e-9, '   con el aviso de impulso: 0,5 en el primer ciclo (sin rampa)')
+    for name, setup, undo in (
+            ('sonar en la zona de parada', lambda: gs.update(sonar=0.08), lambda: gs.update(sonar=1.5)),
+            ('bumper frontal', lambda: gs.update(front=True), lambda: gs.update(front=False)),
+            ('fuera del cerco', lambda: gs.update(inside=False), lambda: gs.update(inside=True)),
+            ('sonares sin dato (timeout)', lambda: gs.update(mute=True), lambda: gs.update(mute=False))):
+        gs['boost'] = False
+        g_drive(0.1)
+        gs['boost'] = True
+        setup()
+        v_out = g_drive(1.3 if name.startswith('sonares') else 0.1)
+        check(v_out == 0.0, f'impulso + {name}: el gate frena igual (0)')
+        undo()
+        g_drive(0.3)
+    gs['sonar'] = 0.2
+    gs['boost'] = False
+    g_drive(0.1)
+    gs['boost'] = True
+    v_slow = g_drive(0.1)
+    check(0.0 < v_slow < 0.5, f'impulso con un obstaculo a 0,20 m: el escalado por sonar sigue ({v_slow:.2f} m/s)')
+    gs['sonar'] = 1.5
+    g.subs['nav/global_mode'](R.String('test'))
+    gs['boost'] = False
+    g_drive(1.0)
+    gs['boost'] = True
+    first = g_drive(0.1)
+    late = g_drive(1.2)
+    check(abs(first - 0.5) < 1e-9 and abs(late - 0.3) < 1e-9,
+          'un aviso trabado en true vale como mucho start_boost_max_time (1 s): despues vuelve el tope de 0,3')
+    # manual: el aviso no cambia nada (rampa de sonares como siempre)
+    gs['boost'] = None
+    g.subs['nav/start_boost'](R.Bool(False))
+    for _ in range(3):
+        R.advance(0.05)
+    def manual_drive(seconds, boost):
+        for _ in range(int(round(seconds / 0.05))):
+            R.advance(0.05)
+            tw = R.Twist()
+            tw.linear.x = 0.5
+            g.subs['cmd_vel_mux'](tw)
+            g.subs['nav/active_mode'](R.String('manual'))
+            g.subs['nav/start_boost'](R.Bool(boost))
+            for n in ('left', 'center', 'right'):
+                g.subs[f'sonar/{n}'](R.Range(gs['sonar'] if n == 'center' else 1.5))
+            for b in ('bumper/B1_front_left', 'bumper/B2_front_right'):
+                g.subs[b](R.Bool(False))
+            g_tick()
+        return g.pubs['cmd_vel'].last.linear.x
+    gs['sonar'] = 0.08
+    manual_drive(0.5, False)
+    gs['sonar'] = 1.5
+    check(manual_drive(0.1, True) < 0.2, 'manual: un aviso de impulso no saltea la rampa (manual sin cambios)')
 
     # ── perimeter: impulso solo en la busqueda derecha, nunca en contactos ni siguiendo la pared ──
     pm = make(Perimeter, **dict(load('perimeter.yaml', 'perimeter'), **boost))
@@ -3126,6 +3231,50 @@ def run_start_boost():
     after = [v for ph, v, t in flog if ph == 'drive' and boosted and t > boosted[-1][1]]
     check({ph for ph, _ in boosted} == {'drive'} and 0.7 <= span <= 0.8 + 1e-6 and after and max(after) <= 0.2 + 1e-9,
           f'   impulso durante {span:.2f} s (medido con el reloj), solo en la fase drive; despues max_linear 0,2')
+
+    # paralelo con impulso: cada cambio de linea de 0,27 m arranca desde quieto y no se pasa de largo
+    lines = []
+    for k in range(5):
+        a_, b_ = (0.0, 0.27 * k), (3.0, 0.27 * k)
+        lines += [a_, b_] if k % 2 == 0 else [b_, a_]
+    f2 = make(WaypointFollower, **dict(load('waypoint_follower_map.yaml', 'waypoint_follower'), max_linear=0.3, **boost))
+    robot2 = make(FakeRobot, frame_id='map', cmd_topic='cmd_vel_waypoint', x=0.0, y=0.0, yaw=0.0, tau=0.1)
+    tick2 = robot2.timer(0.02)
+    f2.subs['geofence/status'](R.String('OK'))
+    f2.subs['follower/path'](R.Path('map', lines))
+    reached, xy2, boosts2 = {}, [], 0
+    prev_b = False
+    for i in range(int(150.0 / 0.02)):
+        R.advance(0.02)
+        if i % 50 == 0:
+            f2.subs['nav/active_mode'](R.String('auto_parallel'))
+        tick2()
+        robot2.publish_odom()
+        f2.subs['odometry/global'](robot2.pubs['odometry/global'].last)
+        f2.subs['geofence/inside'](R.Bool(True))
+        k = f2.core.k
+        n0 = len(f2.pubs['cmd_vel_waypoint'].sent)
+        if f2.res.running and i % 2 == 0:
+            f2.timer(0.05)()
+        if f2.core.k != k:
+            reached[k] = (robot2.robot.x, robot2.robot.y)
+        for m in f2.pubs['cmd_vel_waypoint'].sent[n0:]:
+            robot2.subs['cmd_vel_waypoint'](m)
+            b_now = abs(m.linear.x - 0.5) < 1e-9
+            boosts2 += b_now and not prev_b
+            prev_b = b_now
+        xy2.append((robot2.robot.x, robot2.robot.y))
+        if f2.core.state == 'DONE':
+            break
+    changes = [reached.get(k) for k in range(2, len(lines), 2)]
+    ok_changes = all(c is not None and abs(c[1] - lines[k][1]) < 0.3 and c[1] > lines[k - 1][1] + 0.27 * 0.5 - 0.02
+                     for c, k in zip(changes, range(2, len(lines), 2)))
+    err = max(abs(y - round(y / 0.27) * 0.27) for x, y in xy2 if 0.8 < x < 2.2)
+    check(f2.core.state == 'DONE' and ok_changes and err < 0.05,
+          f'paralelo con impulso: {len(changes)} cambios de linea de 0,27 m sin saltearse, error lateral {err:.3f} m '
+          f'({boosts2} impulsos)')
+    check(max(x for x, _ in xy2) < 3.0 + 0.35 and min(x for x, _ in xy2) > -0.35,
+          '   el impulso no lo saca mas alla de los extremos de las lineas')
 
 
 if __name__ == '__main__':

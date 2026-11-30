@@ -34,7 +34,7 @@ from lawnbot_nav.auto_start import (BLOCKED, START, TIMEOUT, AutoStart,
                                     AutoStartInputs)
 from lawnbot_nav.global_mode import FENCE_FRAME, POSE_TOPIC, TEST, parse_global_mode
 from lawnbot_nav.odom_pose import FencePose, OdomPose
-from lawnbot_nav.start_boost import StartBoost, declare_boost_params
+from lawnbot_nav.start_boost import BoostNotifier, StartBoost, declare_boost_params
 from lawnbot_nav.pure_pursuit import (ERROR, IDLE, RUNNING, FollowerParams,
                                       WaypointFollowerCore)
 from lawnbot_nav.tf_utils import lookup_pose
@@ -149,7 +149,10 @@ class WaypointFollower(Node):
         self.zeros_pending = 0   # ceros a publicar tras dejar RUNNING
 
         self.retry_alert = False             # aviso no_progress_retry vigente
-        self.boost = StartBoost(declare_boost_params(self))   # impulso de arranque (apagado por defecto)
+        self.boost = StartBoost(declare_boost_params(self))   # impulso de arranque (nav.launch.py lo prende)
+        # Sin impulso a menos de esto del waypoint: en el cambio de linea (0,27 m) 0,5 m/s por 0,8 s lo pasaria de largo
+        self.declare_parameter('auto_start_boost_min_goal_dist', 0.15)
+        self.boost_min_goal = self.get_parameter('auto_start_boost_min_goal_dist').value
 
         # Pose: Odometry (pose_topic) o TF. Junto con /geofence/inside y el timer, solo con el modo en allowed_modes
         pose_topic = gp('pose_topic').value
@@ -166,6 +169,9 @@ class WaypointFollower(Node):
         self.res = ActiveResources(self, 1.0 / gp('rate_hz').value, self.tick, self.fast_subs(), tf_buffer=self.tf_buffer)
 
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
+        # Impulso de arranque en curso, para safety_gate (rampa de sonares y tope del modo prueba)
+        self.boost_note = BoostNotifier(lambda a: self.boost_pub.publish(Bool(data=a)))
+        self.boost_pub = self.create_publisher(Bool, 'nav/start_boost', 10)
         self.state_pub = self.create_publisher(String, 'follower/state', LATCHED)
         self.alert_pub = self.create_publisher(String, 'nav/alert_in', 10)
         self.create_subscription(Path, 'follower/path', self.on_path, LATCHED)
@@ -351,9 +357,12 @@ class WaypointFollower(Node):
             else:
                 v, w = self.core.update(pose, now)
             # Impulso de arranque solo en la fase de avance ('drive'), no en giros ni reintentos
-            v, w = self.boost.apply(v, w, now, self.core.info.get('phase') == 'drive')
+            info = self.core.info
+            v, w = self.boost.apply(v, w, now, info.get('phase') == 'drive'
+                                    and info.get('dist', 0.0) > self.boost_min_goal)
         else:
             self.boost.arm(now)                  # sin navegar = parado: el proximo avance lleva impulso
+        self.boost_note.update(self.boost.active)
         self.handle_recovery_events(now)
 
         if self.core.state == RUNNING:

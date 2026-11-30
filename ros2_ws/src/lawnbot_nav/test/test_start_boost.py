@@ -90,3 +90,59 @@ class StartBoostTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GateBoostTests(unittest.TestCase):
+    """safety_gate durante el impulso: sin rampa de sonares y tope del modo prueba; todo lo demas igual."""
+
+    def setUp(self):
+        from lawnbot_nav.safety_logic import SafetyParams, SafetyState, SonarLimiter, StartBoostWindow, apply_safety
+        self.P, self.S, self.L, self.W, self.apply = SafetyParams, SafetyState, SonarLimiter, StartBoostWindow, apply_safety
+
+    def test_ventana(self):
+        w = self.W(max_time=1.0, ttl=0.3)
+        self.assertFalse(w.active(0.0, 'auto_random', True))
+        w.on_signal(True, 0.0)
+        self.assertTrue(w.active(0.1, 'auto_random', True))
+        self.assertFalse(w.active(0.1, 'manual', True))                     # manual: nunca
+        self.assertFalse(w.active(0.1, 'auto_random', False))               # modo viejo: nunca
+        self.assertFalse(w.active(0.5, 'auto_random', True))                # aviso viejo (ttl)
+        for t in (0.2, 0.4, 0.6, 0.8, 1.0):
+            w.on_signal(True, t)
+        self.assertTrue(w.active(1.0, 'auto_random', True))
+        w.on_signal(True, 1.1)
+        self.assertFalse(w.active(1.1, 'auto_random', True))                # trabado: mas de max_time
+        w.on_signal(False, 1.2)
+        w.on_signal(True, 1.3)
+        self.assertTrue(w.active(1.3, 'auto_random', True))                 # nuevo impulso tras un false
+
+    def test_sin_rampa_pero_con_bloqueo_y_escalado(self):
+        p = self.P(sonar_slow_distance=0.30, sonar_stop_distance=0.10)
+        for boost, expected_fast in ((False, False), (True, True)):
+            lim = self.L()
+            self.apply(0.5, 0.0, self.S(sonar_ranges={'center': 0.05}), p, lim, 0.0, boost)   # bloqueado
+            v, _, _ = self.apply(0.5, 0.0, self.S(sonar_ranges={'center': 1.5}), p, lim, 0.05, boost)
+            self.assertEqual(abs(v - 0.5) < 1e-9, expected_fast, boost)
+        lim = self.L()
+        v, _, alert = self.apply(0.5, 0.0, self.S(sonar_ranges={'center': 0.05}), p, lim, 0.0, True)
+        self.assertEqual((v, alert), (0.0, 'obstacle_stop'))
+        v, _, _ = self.apply(0.5, 0.0, self.S(sonar_ranges={'center': 0.2}), p, self.L(), 0.0, True)
+        self.assertAlmostEqual(v, 0.25)                                     # escalado por sonar
+        for kw in (dict(front_pressed=True), dict(stale=True), dict(outside_fence_auto=True), dict(imu_lost_auto=True)):
+            v, _, _ = self.apply(0.5, 0.0, self.S(sonar_ranges={'center': 1.5}, **kw), p, self.L(), 0.0, True)
+            self.assertEqual(v, 0.0, kw)
+
+    def test_tope_del_modo_prueba(self):
+        from lawnbot_nav.safety_logic import speed_cap_for_test_mode as cap
+        self.assertEqual(cap('test', 'auto_random', True, 0.3), 0.3)
+        self.assertEqual(cap('test', 'auto_random', True, 0.3, True, 0.5), 0.5)
+        self.assertIsNone(cap('test', 'manual', True, 0.3, True, 0.5))
+        self.assertIsNone(cap('gps', 'auto_random', True, 0.3, True, 0.5))
+
+    def test_notifier(self):
+        from lawnbot_nav.start_boost import BoostNotifier
+        sent = []
+        n = BoostNotifier(sent.append)
+        for a in (False, False, True, True, False, False):
+            n.update(a)
+        self.assertEqual(sent, [True, True, False])                         # true mientras dura y un false al final

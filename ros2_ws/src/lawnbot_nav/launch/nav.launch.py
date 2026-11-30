@@ -28,8 +28,9 @@ def generate_launch_description():
     # para que ninguna rueda vaya hacia atras (v = max(arc_linear, |w| * wheel_separation / 2), wheel_separation de
     # robot_geometry.yaml); coverage_parallel reserva ese avance dentro del margen del cerco. Apagado por defecto.
     arc_turn = {'arc_turn': ParameterValue(LaunchConfiguration('arc_turn'), value_type=bool)}
-    # Impulso de arranque (start_boost.py, apagado por defecto): en los submodos automaticos, al pasar de quieto a avanzar
-    # se pide auto_start_boost_speed durante auto_start_boost_time y despues la velocidad normal (auto_linear_speed)
+    # Impulso de arranque (start_boost.py, activo por defecto): en los submodos automaticos, cada vez que pasan de quieto a
+    # avanzar se pide auto_start_boost_speed (0,5) durante auto_start_boost_time (0,8 s) y despues la velocidad normal
+    # (auto_linear_speed 0,3). safety_gate no le aplica su rampa de sonares y en modo prueba lo deja pasar sobre 0,3
     start_boost = {
         'auto_start_boost': ParameterValue(LaunchConfiguration('auto_start_boost'), value_type=bool),
         'auto_start_boost_speed': ParameterValue(LaunchConfiguration('auto_start_boost_speed'), value_type=float),
@@ -69,10 +70,12 @@ def generate_launch_description():
         DeclareLaunchArgument('vision_stub_grass_present', default_value='false'),
         DeclareLaunchArgument('vision', default_value='false'),
         DeclareLaunchArgument('use_waypoint_follower', default_value='true'),
-        DeclareLaunchArgument('auto_linear_speed', default_value='0.2'),
+        # Crucero de los automaticos 0,3 m/s; el perimetral va aparte (perimeter_linear_speed 0,15)
+        DeclareLaunchArgument('auto_linear_speed', default_value='0.3'),
         DeclareLaunchArgument('perimeter_linear_speed', default_value='0.15'),
         DeclareLaunchArgument('arc_turn', default_value='false'),
-        DeclareLaunchArgument('auto_start_boost', default_value='false'),
+        # Impulso de arranque SIEMPRE activo en los automaticos (en el pasto no arrancaban): auto_start_boost:=false lo apaga
+        DeclareLaunchArgument('auto_start_boost', default_value='true'),
         DeclareLaunchArgument('auto_start_boost_speed', default_value='0.5'),
         DeclareLaunchArgument('auto_start_boost_time', default_value='0.8'),
 

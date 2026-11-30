@@ -143,7 +143,7 @@ class ArcTurnLaunchTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_LAUNCH, 'requiere ROS 2 (launch, launch_ros)')
 class StartBoostLaunchTests(unittest.TestCase):
-    """auto_start_boost (impulso de arranque ROS): apagado por defecto y llega a los tres algoritmos."""
+    """auto_start_boost (impulso de arranque ROS): ACTIVO por defecto, crucero 0,3 y llega a los tres algoritmos."""
 
     def setUp(self):
         try:
@@ -157,7 +157,8 @@ class StartBoostLaunchTests(unittest.TestCase):
         args = {e.name: ''.join(t.text for t in e.default_value)
                 for e in self.entities if isinstance(e, DeclareLaunchArgument)}
         self.assertEqual((args['auto_start_boost'], args['auto_start_boost_speed'], args['auto_start_boost_time']),
-                         ('false', '0.5', '0.8'))
+                         ('true', '0.5', '0.8'))
+        self.assertEqual((args['auto_linear_speed'], args['perimeter_linear_speed']), ('0.3', '0.15'))
 
     def test_llega_a_los_algoritmos(self):
         for exe in ('waypoint_follower', 'random_walk', 'perimeter'):

@@ -47,7 +47,13 @@ safety_gate:
     # MODO PRUEBA (app: Prueba, /nav/global_mode 'test'): el cerco es un rectangulo local en odom (geofence_node) y el freno
     # de arriba actua contra el. Ademas la velocidad lineal de los submodos automaticos se limita a esto [m/s]; en manual no
     # (para probar la traccion en el pasto).
-    test_max_linear: 0.2
+    test_max_linear: 0.3
+    # Impulso de arranque de los algoritmos (/nav/start_boost true mientras dura, nav.launch.py auto_start_boost): en esa
+    # ventana NO se aplica la rampa de liberacion de los sonares (sonar_release_accel) y en modo prueba se deja pasar hasta
+    # start_boost_max_linear. Como mucho start_boost_max_time desde que empieza. Bloqueos, escalado por sonar, bumpers,
+    # cerco, timeouts e IMU frenan igual durante el impulso.
+    start_boost_max_linear: 0.5
+    start_boost_max_time: 1.0
     # Topic de cada sonar. Vacio = <sonar_topic_prefix>/<left|center|right>. nav.launch.py pone el prefijo en
     # sonar_filtered (use_sonar_filter:=true, por defecto) o sonar (sin filtro)
     sonar_topic_prefix: sonar

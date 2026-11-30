@@ -6,7 +6,9 @@ la friccion estatica en el pasto (el firmware ademas tiene su impulso por rueda,
 Solo se aplica en las fases de crucero que indica cada nodo (`eligible`): seguidor en 'drive', random_walk en FORWARD,
 perimeter solo en SEARCH_FORWARD (en FOLLOW curva hacia la pared despues de cada contacto); nunca en maniobras de contacto,
 recuperacion ni retrocesos. La velocidad angular no
-cambia. Todo pasa igual por safety_gate (sonares, bumpers, cerco, max_linear 0,5 y el tope del modo prueba). Sin ROS.
+cambia. Mientras dura, el nodo publica /nav/start_boost true (BoostNotifier) y safety_gate, solo en esa ventana, no aplica
+su rampa de liberacion de sonares y en MODO PRUEBA deja pasar el impulso por encima de test_max_linear. Todo lo demas del
+gate (sonares, bumpers, cerco, timeouts, IMU, max_linear 0,5) sigue igual y frena aunque haya impulso. Sin ROS.
 """
 from dataclasses import dataclass
 from typing import Optional, Tuple
@@ -17,7 +19,7 @@ class StartBoostParams:
     enabled: bool = False
     speed: float = 0.5          # m/s durante el impulso
     time_s: float = 0.8         # s
-    still_s: float = 0.3        # s quieto antes de que un arranque cuente como "desde quieto"
+    still_s: float = 0.2        # s quieto antes de que un arranque cuente como "desde quieto"
     still_speed: float = 0.01   # m/s: por debajo cuenta como quieto
 
 
@@ -31,6 +33,19 @@ def declare_boost_params(node) -> StartBoostParams:
     for name, field in PARAMS:
         node.declare_parameter(name, getattr(defaults, field))
     return StartBoostParams(**{field: node.get_parameter(name).value for name, field in PARAMS})
+
+
+class BoostNotifier:
+    """Publica el estado del impulso para safety_gate: true en cada ciclo con impulso y un false al terminar."""
+
+    def __init__(self, publish):
+        self.publish = publish
+        self.prev = False
+
+    def update(self, active: bool) -> None:
+        if active or self.prev:
+            self.publish(bool(active))
+        self.prev = bool(active)
 
 
 class StartBoost:
