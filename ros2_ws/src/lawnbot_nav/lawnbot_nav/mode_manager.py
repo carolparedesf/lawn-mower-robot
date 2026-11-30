@@ -3,6 +3,10 @@
 
 /robot_mode lo republica el bridge cada ~1 s (heartbeat). Si pasan `heartbeat_timeout`
 segundos sin recibirlo, el modo efectivo pasa a 'idle'.
+
+Modo GLOBAL (global_mode.py): /global_mode_request ('gps' | 'test', lo manda el bridge desde robot/cmd/global_mode) ->
+/nav/global_mode (latched, se republica cada publish_period). SIEMPRE arranca en 'gps' (no se guarda entre reinicios).
+Al cambiarlo, el submodo pasa a 'stop' hasta que llegue un pedido de submodo distinto del que corria.
 """
 import time
 
@@ -12,6 +16,7 @@ from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile,
                        ReliabilityPolicy)
 from std_msgs.msg import String
 
+from lawnbot_nav.global_mode import GlobalModeArbiter
 from lawnbot_nav.mode_logic import DEFAULT_VALID_MODES, resolve_mode
 
 LATCHED = QoSProfile(
@@ -37,21 +42,36 @@ class ModeManager(Node):
         self.active = None
         self.last_publish = 0.0
 
+        self.globals = GlobalModeArbiter()
+        self.global_pub = self.create_publisher(String, 'nav/global_mode', LATCHED)
+
         self.pub = self.create_publisher(String, 'nav/active_mode', LATCHED)
         self.create_subscription(String, 'robot_mode', self.on_mode, LATCHED)
+        # Volatil a proposito: un pedido viejo no debe reactivar el modo prueba al reiniciar
+        self.create_subscription(String, 'global_mode_request', self.on_global_request, 10)
         self.create_timer(0.1, self.update)
         self.period = period
+        self.global_pub.publish(String(data=self.globals.mode))
         self.get_logger().info(
-            f'mode_manager listo (heartbeat_timeout={self.timeout} s)')
+            f'mode_manager listo (heartbeat_timeout={self.timeout} s, modo global {self.globals.mode})')
 
     def on_mode(self, msg):
         self.requested = msg.data
         self.last_heartbeat = time.monotonic()
 
+    def on_global_request(self, msg):
+        changed, text = self.globals.request(msg.data, self.requested)
+        if changed:
+            self.get_logger().warn(f'{text}: submodo -> stop hasta un pedido nuevo')
+            self.global_pub.publish(String(data=self.globals.mode))
+            self.update()
+        else:
+            self.get_logger().info(f'/global_mode_request: {text}')
+
     def update(self):
         now = time.monotonic()
         age = None if self.last_heartbeat is None else now - self.last_heartbeat
-        mode = resolve_mode(self.requested, age, self.timeout, self.valid_modes)
+        mode = self.globals.submode(self.requested, resolve_mode(self.requested, age, self.timeout, self.valid_modes))
 
         changed = mode != self.active
         if changed:
@@ -67,6 +87,7 @@ class ModeManager(Node):
         if changed or now - self.last_publish >= self.period:
             self.last_publish = now
             self.pub.publish(String(data=self.active))
+            self.global_pub.publish(String(data=self.globals.mode))
 
 
 def main(args=None):

@@ -44,6 +44,10 @@ safety_gate:
     # sin geofence_node no frena.
     geofence_brake: true
     geofence_timeout: 1.0     # s sin /geofence/inside (con cerco cargado) = afuera
+    # MODO PRUEBA (app: Prueba, /nav/global_mode 'test'): el cerco es un rectangulo local en odom (geofence_node) y el freno
+    # de arriba actua contra el. Ademas la velocidad lineal de los submodos automaticos se limita a esto [m/s]; en manual no
+    # (para probar la traccion en el pasto).
+    test_max_linear: 0.2
     # Topic de cada sonar. Vacio = <sonar_topic_prefix>/<left|center|right>. nav.launch.py pone el prefijo en
     # sonar_filtered (use_sonar_filter:=true, por defecto) o sonar (sin filtro)
     sonar_topic_prefix: sonar

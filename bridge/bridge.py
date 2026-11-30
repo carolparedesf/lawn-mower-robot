@@ -9,6 +9,8 @@ MQTT -> ROS:
                         en "stop": el usuario vuelve a elegir Manual
   robot/cmd/actuator -> /cutter/enable, /trimmer/enable, /blade/force_cut (Bool, 4 Hz mientras se mantenga;
                         payload {"blade","trimmer","charging"} + "force_cut" opcional; ver actuator_relay.py)
+  robot/cmd/global_mode -> /global_mode_request (String "gps" | "test"; payload {"mode": ...}; ver global_mode_cmd.py).
+                        Pasa el submodo a "stop": el usuario vuelve a elegirlo
 ROS -> MQTT:
   robot/status       <- modo (/nav/active_mode), bateria (/battery/state), alerta (/nav/safety_alert),
                         blade/trimmer/force_cut pedidos, blade_running/trimmer_running reales y blade_status (texto de
@@ -22,6 +24,7 @@ ROS -> MQTT:
   robot/status.gps   <- {"mode", "sats" (usados), "hdop", "eph" [m], "quality": good/fair/bad} de gpsd (gpsd_stream.py)
   robot/status.estop <- true mientras se recuerde un e-stop: un 'lifted' (/robot/events) o un /estop true, hasta que se
                         publique /estop false (estop_latch.py)
+  robot/status.global_mode <- /nav/global_mode ("gps" | "test"); robot/status.test_area <- {"width","length"} en modo prueba
   robot/status.alert <- tambien /robot/events (lifted, low_battery...) por unos segundos si no hay alerta de seguridad
   robot/map          <- /coverage/map (pasadas por celda y obstaculos; JSON, retenido)
 
@@ -42,13 +45,14 @@ from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile,
                        ReliabilityPolicy, qos_profile_sensor_data)
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import PolygonStamped, Twist
 from sensor_msgs.msg import BatteryState
 from std_msgs.msg import Bool, Float32, String
 import paho.mqtt.client as mqtt
 
 try:
     import fused_position
+    import global_mode_cmd
     import gpsd_stream
     from actuator_relay import ActuatorRelay, mode_allows_actuators
     from estop_latch import EstopLatch, is_release_command
@@ -56,7 +60,7 @@ try:
     from status_alert import pick_alert
 except ImportError as exc:
     sys.exit(f"bridge.py: falta un modulo auxiliar ({exc}). bridge.py corre desde ~/lawn-mower-robot/bridge/ junto a "
-             "actuator_relay.py, estop_latch.py, fused_position.py, gpsd_stream.py, move_mapping.py y status_alert.py: actualizar el repo "
+             "actuator_relay.py, estop_latch.py, fused_position.py, global_mode_cmd.py, gpsd_stream.py, move_mapping.py y status_alert.py: actualizar el repo "
              "en la Pi (subirpi desde la laptop) y reiniciar bridge.service.")
 
 BROKER = "localhost"
@@ -91,6 +95,8 @@ class RobotBridge(Node):
         self.cutter_enable_pub = self.create_publisher(Bool, 'cutter/enable', 10)
         self.trimmer_enable_pub = self.create_publisher(Bool, 'trimmer/enable', 10)
         self.force_cut_pub = self.create_publisher(Bool, 'blade/force_cut', 10)
+        # Volatil a proposito: un pedido viejo no reactiva el modo prueba si mode_manager se reinicia
+        self.global_mode_pub = self.create_publisher(String, 'global_mode_request', 10)
 
         # Subscribers ROS2
         self.create_subscription(String, 'nav/active_mode', self.on_active_mode, LATCHED)
@@ -103,8 +109,12 @@ class RobotBridge(Node):
         self.create_subscription(String, 'coverage/map', self.on_coverage_map, 10)
         self.create_subscription(Float32, 'cutter/cmd', lambda m: self.on_motor_cmd('cutter', m), 10)
         self.create_subscription(Float32, 'trimmer/cmd', lambda m: self.on_motor_cmd('trimmer', m), 10)
+        self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
+        self.create_subscription(PolygonStamped, 'geofence/test_area', self.on_test_area, LATCHED)
 
         # Estado
+        self.global_mode = "gps"                # el robot siempre arranca en GPS
+        self.test_area = None                   # (ancho, largo) del rectangulo de prueba
         self.requested_mode = "idle"
         self.active_mode = None
         self.active_mode_time = 0.0
@@ -174,6 +184,7 @@ class RobotBridge(Node):
         client.subscribe("robot/cmd/geofence", qos=1)
         client.subscribe("robot/cmd/actuator", qos=1)
         client.subscribe("robot/cmd/estop", qos=1)
+        client.subscribe("robot/cmd/global_mode", qos=1)
 
     def on_message(self, client, userdata, msg):
         try:
@@ -205,6 +216,13 @@ class RobotBridge(Node):
                 self.release_estop()
             else:
                 self.get_logger().info("robot/cmd/estop ignorado: solo se acepta {\"active\": false}")
+
+        elif msg.topic == "robot/cmd/global_mode":
+            mode = global_mode_cmd.parse_command(payload)
+            if mode is None:
+                self.get_logger().info(f"robot/cmd/global_mode ignorado: {payload!r} (se espera {{\"mode\": \"gps\" | \"test\"}})")
+            else:
+                self.request_global_mode(mode)
 
         elif msg.topic == "robot/cmd/geofence":
             self.geofence_points = payload.get("points", [])
@@ -247,7 +265,26 @@ class RobotBridge(Node):
         self.event = None                       # el 'lifted' viejo no debe seguir mostrandose como alerta
         self.publish_status()
 
+    def request_global_mode(self, mode):
+        """Cambio de modo global: primero el submodo a "stop" (nunca sigue un algoritmo en el otro cerco), despues el pedido."""
+        self.get_logger().info(f"Modo global pedido: {mode} (submodo -> stop)")
+        self.requested_mode = "stop"
+        self.send_stop()
+        self.publish_mode()
+        self.global_mode_pub.publish(String(data=mode))
+
     # ── ROS2 subscribers -> robot/status ──────────────────────
+
+    def on_global_mode(self, msg):
+        changed = msg.data != self.global_mode
+        self.global_mode = msg.data
+        if changed:
+            self.get_logger().info(f"modo global: {msg.data}")
+            self.publish_status()
+
+    def on_test_area(self, msg):
+        self.test_area = global_mode_cmd.area_size([(p.x, p.y) for p in msg.polygon.points])
+        self.publish_status()
 
     def effective_mode(self):
         """Modo que aplico mode_manager; 'idle' si no hay mensaje reciente (heartbeat perdido)."""
@@ -324,6 +361,7 @@ class RobotBridge(Node):
             status["battery"] = int(round(self.battery_pct))
         status["alert"] = pick_alert(self.alert, self.event, now - self.event_time)
         status["estop"] = self.estop_latch.active
+        status.update(global_mode_cmd.status_fields(self.global_mode, self.test_area))
         if self.sim_datum is None:
             # De donde sale robot/position: "fused" (EKF + GPS), "gps_raw" (respaldo, sin pose/toLL) o "none"
             status["position_source"] = self.position.source(now)

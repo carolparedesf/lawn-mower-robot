@@ -59,3 +59,41 @@ class OdomPose:
                 return None
         p = msg.pose.pose
         return Pose(p.position.x, p.position.y, yaw_from_quaternion(p.orientation))
+
+
+class FencePose:
+    """Pose del robot en el frame del cerco vigente: `map` (/odometry/global, GPS) u `odom` (/odometry/local, modo prueba).
+
+    Escucha un solo topic a la vez (CPU de la Pi). Con subscribe=True maneja la suscripcion y la cambia en set_frame();
+    con subscribe=False la maneja otro (ActiveResources con sub_args())."""
+
+    def __init__(self, node, base_frame: str, topics: dict, frame: str = 'map', subscribe: bool = True):
+        self._node = node
+        self._poses = {f: OdomPose(node, t, f, base_frame, subscribe=False) for f, t in topics.items()}
+        self._subscribe = subscribe
+        self._handle = None
+        self.frame = frame
+        if subscribe:
+            self._handle = node.create_subscription(*self.sub_args())
+
+    @property
+    def topic(self) -> str:
+        return self._poses[self.frame].topic
+
+    def sub_args(self):
+        return self._poses[self.frame].sub_args()
+
+    def set_frame(self, frame: str) -> bool:
+        """Cambia el frame (y el topic). Devuelve True si cambio. Un frame sin topic configurado se ignora."""
+        if frame == self.frame or frame not in self._poses:
+            return False
+        if self._handle is not None:
+            self._node.destroy_subscription(self._handle)
+            self._handle = None
+        self.frame = frame
+        if self._subscribe:
+            self._handle = self._node.create_subscription(*self.sub_args())
+        return True
+
+    def get(self, pose_timeout: float):
+        return self._poses[self.frame].get(pose_timeout)

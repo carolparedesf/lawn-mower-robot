@@ -42,6 +42,7 @@ random_walk:
     pose_timeout: 0.5
     obstacle_distance: 0.50        # m (sonar minimo) que dispara el retroceso
     edge_distance: 1.5             # m al borde del cerco que dispara el retroceso (mayor que el error del GPS)
+    test_edge_distance: 0.8        # m: en modo prueba (cerco local de 4 x 4 m) la franja del borde (1,5 no dejaria lugar)
     require_geofence: true         # sin /geofence/status OK y distancia vigente no se mueve (alerta geofence_not_ready)
     stuck_triggers: 6              # tantos disparos en stuck_window_s = atrapado (alerta random_blocked)
     stuck_window_s: 30.0

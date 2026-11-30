@@ -5,6 +5,8 @@ coverage_parallel:
     overlap: 0.10                # fraccion de solape entre pasadas (separacion = ancho * (1 - solape))
     # Distancia al borde del cerco [m]. PROVISORIO: tiene que ser mayor que la dispersion real del GPS.
     margin: 1.0
+    # Modo prueba (cerco local de 4 x 4 m en odom): margen propio. Con giro en arco exige turn_extension + 0,18 <= test_margin
+    test_margin: 0.5
     sweep_angle_auto: true       # true: paralelo al lado mas largo del cerco
     sweep_angle_deg: 0.0         # usado solo con sweep_angle_auto: false (0 = este, 90 = norte)
     start_nearest: true          # empieza por el extremo de linea mas cercano al robot

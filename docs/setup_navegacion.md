@@ -351,6 +351,32 @@ Recibe `/geofence_raw` (el JSON de la app: `{"points":[{"lat":..,"lng":..}, ...]
    `/robot_mode` en `auto_parallel` (con `nav.launch.py`) y ver que **no** arranca con `/geofence/status` distinto de `OK` o con
    `/geofence/inside` en `false`, y que avisa en `/nav/alert_in`; con ambos correctos, arranca.
 
+### Modo global GPS / PRUEBA (`global_mode.py`)
+
+Independiente del submodo (manual, `auto_random`, `auto_parallel`, `auto_perimeter`). Se elige en la app (pestaña **Modo**,
+selector **GPS / Prueba**; pasar a Prueba pide confirmación) → `robot/cmd/global_mode` `{"mode": "gps" | "test"}` → bridge →
+`/global_mode_request` → `mode_manager` → `/nav/global_mode` (latched, cada 1 s). El bridge informa `global_mode` y `test_area`
+en `robot/status`; la app muestra el cartel **"MODO PRUEBA – sin cerco GPS"** sobre STOP mientras esté activo.
+
+- **GPS (por defecto, siempre al arrancar `nav.launch.py`):** como antes. Cerco GPS en `map`, freno de `safety_gate` fuera del cerco
+  o con el cerco desconocido, cuchilla con `fuera_del_cerco`.
+- **PRUEBA:** para probar cuando el GPS no da. `geofence_node` deja de usar el cerco GPS (lo sigue guardando) y arma un rectángulo
+  `test_width` × `test_length` (4 × 4 m, `geofence.yaml`) en **`odom`** con la primera pose de `/odometry/local` (ekf_local: ruedas
+  + IMU, sin GPS): a lo largo del rumbo del robot, con el borde de atrás `test_back` (0,5 m) detrás de él. `/geofence/polygon`
+  sale en `odom` y `inside` / `distance_to_edge` / `geofence_breach` se miden contra el rectángulo: **no hay** `WAITING_CONVERSION`
+  ni `NO_POSE` por el GPS, pero sí `NO_POSE` si deja de llegar la odometría.
+  - `safety_gate` frena al salir del rectángulo (misma regla) y limita la lineal a `test_max_linear` (0,2 m/s) **solo en los
+    submodos automáticos**; en manual sin tope extra (para probar la tracción).
+  - La cuchilla se apaga fuera del rectángulo (`fuera_del_cerco` contra el rectángulo local).
+  - Siguen siempre: e-stop, bumpers, sonares, levantado, vuelco, timeouts de sensores y el apagado de la cuchilla por ellos.
+  - Los algoritmos siguen el frame del cerco que reciben: `coverage_parallel` arma las líneas en `odom` con `test_margin`
+    (0,5 m), `random_walk` rebota con `test_edge_distance` (0,8 m), `perimeter` usa el centroide en `odom`, `coverage_map`
+    pasa a `/odometry/local` (grilla nueva; sin `origin_ll` para la app) y el seguidor (`follow_global_mode: true`) descarta la
+    ruta vieja y usa `/odometry/local`.
+- **Al cambiar el modo global el submodo pasa a `stop`** (el bridge lo pide y `mode_manager` lo fuerza hasta un pedido nuevo):
+  ningún algoritmo sigue con una ruta o un cerco del otro frame.
+- RViz (`robot_real.rviz`): el rectángulo en naranja (`/geofence/test_area`). Sin GPS conviene Fixed Frame `odom`.
+
 ### Alertas desde otros nodos
 
 Los nodos publican en **`/nav/alert_in`** con formato `fuente:alerta` (p. ej. `follower:geofence_not_ready`; `follower:none` la limpia).

@@ -38,6 +38,15 @@ class RobotStatus {
   /// (optional keys `position_source` and `gps`).
   final GpsStatus gps;
 
+  /// Global mode reported by the robot (key `global_mode`): "gps" (default,
+  /// always after a restart) or "test" (no GPS fence: a local rectangle in
+  /// odometry). Independent of [mode] (manual / auto_*).
+  final String globalMode;
+
+  /// Size [m] of the local test rectangle (key `test_area`), only in test mode.
+  final double? testAreaWidth;
+  final double? testAreaLength;
+
   const RobotStatus({
     required this.mode,
     required this.battery,
@@ -52,6 +61,9 @@ class RobotStatus {
     this.bladeStatus,
     this.geofenceStatus,
     this.gps = GpsStatus.unknown,
+    this.globalMode = 'gps',
+    this.testAreaWidth,
+    this.testAreaLength,
   });
 
   factory RobotStatus.fromJson(Map<String, dynamic> json) {
@@ -69,6 +81,9 @@ class RobotStatus {
       bladeStatus: json['blade_status'] as String?,
       geofenceStatus: json['geofence'] as String?,
       gps: GpsStatus.fromStatusJson(json),
+      globalMode: json['global_mode'] == 'test' ? 'test' : 'gps',
+      testAreaWidth: ((json['test_area'] as Map?)?['width'] as num?)?.toDouble(),
+      testAreaLength: ((json['test_area'] as Map?)?['length'] as num?)?.toDouble(),
     );
   }
 
@@ -86,7 +101,13 @@ class RobotStatus {
         if (bladeStatus != null) 'blade_status': bladeStatus,
         if (geofenceStatus != null) 'geofence': geofenceStatus,
         ...gps.toStatusJson(),
+        'global_mode': globalMode,
+        if (testAreaWidth != null && testAreaLength != null)
+          'test_area': {'width': testAreaWidth, 'length': testAreaLength},
       };
+
+  /// Test mode (no GPS fence): the app shows a permanent banner.
+  bool get isTestMode => globalMode == 'test';
 
   /// The "Liberar parada de emergencia" button shows while this is true: the
   /// bridge reports an e-stop, or the alert says so (`estop`, or the one-shot

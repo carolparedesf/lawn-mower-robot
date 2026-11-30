@@ -34,6 +34,7 @@ class Config(unittest.TestCase):
             '/odometry/gps': 'rviz_default_plugins/Odometry',
             '/geofence/polygon': 'rviz_default_plugins/Polygon',
             '/geofence/margin': 'rviz_default_plugins/Polygon',
+            '/geofence/test_area': 'rviz_default_plugins/Polygon',
             '/follower/path': 'rviz_default_plugins/Path',
             '/coverage/markers': 'rviz_default_plugins/MarkerArray',
             '/vision/obstacles': 'rviz_default_plugins/PoseArray',
@@ -56,7 +57,7 @@ class Config(unittest.TestCase):
 
     def test_qos_latched_y_rapidos(self):
         _, t = displays()
-        for topic in ('/robot_description', '/geofence/polygon', '/geofence/margin', '/follower/path', '/coverage/markers'):
+        for topic in ('/robot_description', '/geofence/polygon', '/geofence/margin', '/geofence/test_area', '/follower/path', '/coverage/markers'):
             qos = t[topic].get('Topic') or t[topic]['Description Topic']
             self.assertEqual(qos['Durability Policy'], 'Transient Local', topic)    # latched en la Pi
             self.assertEqual(qos['Reliability Policy'], 'Reliable', topic)

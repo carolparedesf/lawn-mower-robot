@@ -4,6 +4,7 @@
 # (robot_state_publisher). Las mallas salen de mow_simplified compilado en la laptop.
 # Fixed Frame: map (ekf_global publica map -> odom). Cambiarlo a odom para ver solo la odometria local (sin saltos del
 # GPS) o si ekf_global no corre. Sin la camara a proposito: por WiFi satura la red y la CPU de la Pi.
+# MODO PRUEBA (app: Prueba): el rectangulo local se ve en naranja (/geofence/test_area, en odom). Sin GPS conviene Fixed Frame odom.
 # Los topics de alta frecuencia se piden best effort (no reenvia lo perdido por WiFi); los latched, transient local.
 Panels:
   - Class: rviz_common/Displays
@@ -133,6 +134,18 @@ Visualization Manager:
       Alpha: 1
       Topic:
         Value: /geofence/polygon
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Polygon
+      Name: MODO PRUEBA - cerco local (/geofence/test_area, odom)
+      Enabled: true
+      Color: 255; 140; 0
+      Alpha: 1
+      Topic:
+        Value: /geofence/test_area
         Depth: 1
         Durability Policy: Transient Local
         Reliability Policy: Reliable

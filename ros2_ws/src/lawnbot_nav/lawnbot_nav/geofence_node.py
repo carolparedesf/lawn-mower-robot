@@ -15,6 +15,14 @@ La pose sale de /odometry/global (`pose_topic`, ekf_global, 10 Hz: base_footprin
 un TransformListener, que en la Pi recibiria todo /tf a 25 Hz (ver odom_pose.py). Si deja de
 llegar o es mas vieja que pose_timeout, el estado pasa a NO_POSE (desconocido), inside a false y
 distance_to_edge a NaN: safety_gate frena en los modos automaticos igual que antes.
+
+MODO PRUEBA (/nav/global_mode == 'test', ver global_mode.py): el cerco GPS se ignora (se sigue guardando y convirtiendo
+para cuando se vuelva a GPS) y el cerco pasa a ser un rectangulo test_width x test_length en `odom`, delante del robot y
+con el borde de atras test_back m detras de el, armado con la primera pose de /odometry/local (ekf_local, sin GPS)
+despues de activar el modo. inside, distance_to_edge, el aviso geofence_breach y /geofence/polygon (frame odom) se
+calculan contra ese rectangulo, asi safety_gate frena y la cuchilla se apaga al salir de el. Sin pose de odometria:
+NO_POSE como siempre. Tambien se publica en /geofence/test_area (vacio en modo GPS) para RViz y el bridge.
+Al volver a GPS se suelta /odometry/local y se vuelve a publicar el cerco GPS.
 """
 import math
 import time
@@ -34,6 +42,7 @@ from lawnbot_nav.geofence_logic import (ALERT_BREACH, STATUS_INVALID, STATUS_NO_
                                         load_geofence, parse_geofence_json, save_geofence,
                                         signed_distance, validate_polygon)
 from lawnbot_nav.coverage_logic import inset_convex, signed_area
+from lawnbot_nav.global_mode import FENCE_FRAME, GPS, POSE_TOPIC, TEST, parse_global_mode, make_test_area
 from lawnbot_nav.node_utils import spin_with_cleanup
 from lawnbot_nav.odom_pose import DEFAULT_TOPIC as ODOM_TOPIC, OdomPose
 
@@ -66,6 +75,11 @@ class GeofenceNode(Node):
         d('min_area', 2.0)
         d('reconvert_period_s', 10.0)
         d('persist_path', '~/.ros/lawnbot_geofence.json')   # '' = no guardar
+        # Modo prueba: rectangulo local en odom
+        d('test_width', 4.0)                # m, a los costados del robot (centrado)
+        d('test_length', 4.0)               # m, a lo largo del rumbo
+        d('test_back', 0.5)                 # m del borde de atras detras del robot
+        d('test_pose_topic', POSE_TOPIC[FENCE_FRAME[TEST]])   # ekf_local: base_footprint en odom
 
         gp = self.get_parameter
         self.mode = gp('conversion_mode').value
@@ -99,6 +113,14 @@ class GeofenceNode(Node):
         self.last_status_pub = 0.0
 
         self.odom_pose = OdomPose(self, gp('pose_topic').value, self.frame_id, self.base_frame)
+
+        # Modo global (siempre arranca en GPS)
+        self.global_mode = GPS
+        self.test_size = (gp('test_width').value, gp('test_length').value, gp('test_back').value)
+        self.test_pose_topic = gp('test_pose_topic').value
+        self.test_pose = None               # OdomPose de /odometry/local, solo en modo prueba
+        self.test_pose_sub = None
+        self.test_poly = None               # rectangulo en odom, armado con la primera pose del modo prueba
         self.had_pose = None                # para loguear solo los cambios
 
         self.client = None
@@ -113,7 +135,9 @@ class GeofenceNode(Node):
         self.distance_pub = self.create_publisher(Float32, 'geofence/distance_to_edge', 10)
         self.status_pub = self.create_publisher(String, 'geofence/status', LATCHED)
         self.alert_pub = self.create_publisher(String, 'nav/alert_in', 10)
+        self.test_area_pub = self.create_publisher(PolygonStamped, 'geofence/test_area', LATCHED)
         self.create_subscription(String, 'geofence_raw', self.on_raw, LATCHED)
+        self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
 
         self.create_timer(1.0 / gp('rate_hz').value, self.tick)
         self.create_timer(1.0, self.maintain)
@@ -123,7 +147,45 @@ class GeofenceNode(Node):
             self.accept_raw(saved, persist=False)
             self.get_logger().info(f'cerco restaurado de {self.persist_path} ({len(saved)} vertices)')
         self.publish_polygon()
+        self.publish_test_area()
         self.get_logger().info(f'geofence_node listo (conversion: {self.mode}, frame {self.frame_id})')
+
+    # ── Modo global ──────────────────────────────────────────
+
+    @property
+    def testing(self):
+        return self.global_mode == TEST
+
+    def on_global_mode(self, msg):
+        mode = parse_global_mode(msg.data)
+        if mode is None or mode == self.global_mode:
+            return
+        self.global_mode = mode
+        self.test_poly = None
+        self.hyst.update(None)                       # el inside anterior era de otro cerco
+        if mode == TEST:
+            self.test_pose = OdomPose(self, self.test_pose_topic, FENCE_FRAME[TEST], self.base_frame, subscribe=False)
+            msg_type, topic, callback, qos = self.test_pose.sub_args()
+            self.test_pose_sub = self.create_subscription(msg_type, topic, callback, qos)
+            w, l, b = self.test_size
+            self.get_logger().warn(f'MODO PRUEBA: sin cerco GPS; cerco local de {w} x {l} m en '
+                                   f'{FENCE_FRAME[TEST]} (espera la pose de /{self.test_pose_topic})')
+        else:
+            if self.test_pose_sub is not None:
+                self.destroy_subscription(self.test_pose_sub)
+            self.test_pose = self.test_pose_sub = None
+            self.get_logger().warn('modo GPS: vuelve el cerco GPS')
+        self.publish_polygon()
+        self.publish_test_area()
+
+    def anchor_test_area(self, pose):
+        w, l, b = self.test_size
+        self.test_poly = make_test_area(pose.x, pose.y, pose.yaw, w, l, b)
+        self.get_logger().warn(
+            f'cerco local de prueba: {w} x {l} m desde ({pose.x:.2f}, {pose.y:.2f}) rumbo '
+            f'{math.degrees(pose.yaw):.0f} grados en {FENCE_FRAME[TEST]}')
+        self.publish_polygon()
+        self.publish_test_area()
 
     # ── Entrada ──────────────────────────────────────────────
 
@@ -242,12 +304,22 @@ class GeofenceNode(Node):
         self.publish_status(self.compute_status(self.get_pose()), force=True)
 
     def get_pose(self):
+        if self.testing:
+            return None if self.test_pose is None else self.test_pose.get(self.pose_timeout)
         return self.odom_pose.get(self.pose_timeout)
 
     def usable(self):
         return self.poly is not None and not self.stale and not self.error
 
+    def active_poly(self):
+        """Cerco contra el que se mide: el rectangulo local en prueba, el GPS (si esta listo) en GPS."""
+        if self.testing:
+            return self.test_poly
+        return self.poly if self.usable() else None
+
     def compute_status(self, pose):
+        if self.testing:                             # sin conversion GPS: solo hace falta la pose de odometria
+            return STATUS_OK if pose is not None and self.test_poly is not None else STATUS_NO_POSE
         if self.error:
             return f'{STATUS_INVALID}:{self.error}'
         if not self.raw:
@@ -270,10 +342,13 @@ class GeofenceNode(Node):
             elif self.had_pose is not None:
                 self.get_logger().info(f'pose de /{self.odom_pose.topic} recuperada')
             self.had_pose = pose is not None
+        if self.testing and self.test_poly is None and pose is not None:
+            self.anchor_test_area(pose)
         distance = math.nan
         raw_inside = None
-        if self.usable() and pose is not None:
-            distance = signed_distance((pose.x, pose.y), self.poly)
+        poly = self.active_poly()
+        if poly is not None and pose is not None:
+            distance = signed_distance((pose.x, pose.y), poly)
             raw_inside = distance >= 0.0
         inside = self.hyst.update(raw_inside)
         self.inside_pub.publish(Bool(data=bool(inside)))
@@ -285,10 +360,11 @@ class GeofenceNode(Node):
 
     def publish_polygon(self):
         msg = PolygonStamped()
-        msg.header.frame_id = self.frame_id
+        msg.header.frame_id = FENCE_FRAME[TEST] if self.testing else self.frame_id
         msg.header.stamp = self.get_clock().now().to_msg()
-        if self.poly is not None and not self.stale:
-            msg.polygon.points = [Point32(x=float(x), y=float(y), z=0.0) for x, y in self.poly]
+        poly = self.active_poly()
+        if poly is not None:
+            msg.polygon.points = [Point32(x=float(x), y=float(y), z=0.0) for x, y in poly]
         self.polygon_pub.publish(msg)
         self.margin_pub.publish(self.margin_msg(msg.header))
 
@@ -296,11 +372,21 @@ class GeofenceNode(Node):
         """Franja del aviso geofence_breach: el cerco recortado inner_margin_m (vacio sin cerco o si no queda region)."""
         msg = PolygonStamped()
         msg.header = header
-        if self.poly is not None and not self.stale:
-            ccw = list(self.poly) if signed_area(self.poly) >= 0.0 else list(reversed(self.poly))
+        poly = self.active_poly()
+        if poly is not None:
+            ccw = list(poly) if signed_area(poly) >= 0.0 else list(reversed(poly))
             inner = inset_convex(ccw, self.breach.margin)
             msg.polygon.points = [Point32(x=float(x), y=float(y), z=0.0) for x, y in inner]
         return msg
+
+    def publish_test_area(self):
+        """/geofence/test_area: el rectangulo de prueba (odom) para RViz y el bridge; vacio fuera del modo prueba."""
+        msg = PolygonStamped()
+        msg.header.frame_id = FENCE_FRAME[TEST]
+        msg.header.stamp = self.get_clock().now().to_msg()
+        if self.testing and self.test_poly is not None:
+            msg.polygon.points = [Point32(x=float(x), y=float(y), z=0.0) for x, y in self.test_poly]
+        self.test_area_pub.publish(msg)
 
     def publish_breach(self, distance):
         """geofence_breach se renueva en cada ciclo mientras dure (vence en safety_gate a los

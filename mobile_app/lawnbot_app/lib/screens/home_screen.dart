@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/connection_provider.dart';
 import '../widgets/robo_bottom_nav.dart';
 import '../widgets/stop_button.dart';
+import '../widgets/test_mode_banner.dart';
 import 'actuators_screen.dart';
 import 'control_screen.dart';
 import 'geofence_screen.dart';
@@ -57,6 +58,8 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Test mode banner on every tab, right above STOP (hidden in GPS mode)
+            const TestModeBanner(),
             const StopButton(),
             RoboBottomNav(active: _tab, onTap: _onNavigate),
           ],

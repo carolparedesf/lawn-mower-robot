@@ -20,6 +20,7 @@ angle = 0.0
 blade_on = False
 trimmer_on = False
 charging = False
+global_mode = "gps"   # "gps" | "test" (robot/cmd/global_mode); el robot real siempre arranca en gps
 
 
 def on_connect(client, userdata, flags, reason_code, properties):
@@ -28,6 +29,7 @@ def on_connect(client, userdata, flags, reason_code, properties):
     client.subscribe("robot/cmd/geofence")
     client.subscribe("robot/cmd/move")
     client.subscribe("robot/cmd/actuator")
+    client.subscribe("robot/cmd/global_mode")
 
 
 def publish_status(client):
@@ -38,12 +40,15 @@ def publish_status(client):
         "blade": blade_on,
         "trimmer": trimmer_on,
         "charging": charging,
+        "global_mode": global_mode,
     }
+    if global_mode == "test":
+        status["test_area"] = {"width": 4.0, "length": 4.0}
     client.publish("robot/status", json.dumps(status), qos=1)
 
 
 def on_message(client, userdata, msg):
-    global mode, blade_on, trimmer_on, charging
+    global mode, blade_on, trimmer_on, charging, global_mode
     payload = json.loads(msg.payload.decode())
     if msg.topic == "robot/cmd/mode":
         mode = payload.get("mode", mode)
@@ -56,6 +61,12 @@ def on_message(client, userdata, msg):
         direction = payload.get("dir", "stop")
         speed = payload.get("speed", 0.0)
         print(f"[CMD] Move: dir={direction} speed={speed:.2f}")
+    elif msg.topic == "robot/cmd/global_mode":
+        if payload.get("mode") in ("gps", "test"):
+            global_mode = payload["mode"]
+            mode = "stop"                    # como el robot real: al cambiar el modo global el submodo pasa a stop
+            print(f"[CMD] Modo global: {global_mode} (submodo -> stop)")
+            publish_status(client)
     elif msg.topic == "robot/cmd/actuator":
         blade_on = payload.get("blade", False)
         trimmer_on = payload.get("trimmer", False)

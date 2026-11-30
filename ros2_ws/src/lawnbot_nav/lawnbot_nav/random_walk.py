@@ -27,6 +27,7 @@ from lawnbot_nav.random_walk_logic import (RandomWalkCore, RandomWalkInputs,
                                            RandomWalkParams)
 from lawnbot_nav.sensor_cache import (BUMPER_BACK, BUMPER_FRONT, SONARS,
                                       SensorCache)
+from lawnbot_nav.global_mode import FENCE_FRAME, TEST, fence_frame
 from lawnbot_nav.tf_utils import lookup_pose
 
 LATCHED = QoSProfile(
@@ -52,6 +53,7 @@ class RandomWalk(Node):
         for s in SONARS:
             d(f'sonar_{s}_enabled', True)
         d('frame_id', 'map')                   # frame del cerco, para girar hacia su centroide
+        d('test_edge_distance', 0.8)           # modo prueba (cerco local de 4 x 4 m en odom): franja del borde mas angosta
         d('base_frame', 'base_footprint')
         d('pose_timeout', 0.5)
         defaults = RandomWalkParams()
@@ -67,6 +69,9 @@ class RandomWalk(Node):
         self.sonars = [s for s in SONARS if gp(f'sonar_{s}_enabled').value]
 
         self.frame_id = gp('frame_id').value
+        self.gps_frame = self.frame_id
+        self.gps_edge_distance = params.edge_distance
+        self.test_edge_distance = gp('test_edge_distance').value
         self.base_frame = gp('base_frame').value
         self.pose_timeout = gp('pose_timeout').value
         self.centroid = None
@@ -115,6 +120,12 @@ class RandomWalk(Node):
 
     def on_polygon(self, msg):
         points = [(p.x, p.y) for p in msg.polygon.points]
+        frame = fence_frame(msg.header.frame_id, self.frame_id)
+        if frame != self.frame_id and frame in (self.gps_frame, FENCE_FRAME[TEST]):
+            self.frame_id = frame               # modo global: el cerco (y su centroide) pasa a este frame
+            testing = frame == FENCE_FRAME[TEST]
+            self.core.p.edge_distance = self.test_edge_distance if testing else self.gps_edge_distance
+            self.get_logger().warn(f'cerco en {frame}: franja del borde {self.core.p.edge_distance} m')
         frame_ok = (not msg.header.frame_id) or msg.header.frame_id == self.frame_id
         self.centroid = polygon_centroid(points) if len(points) >= 3 and frame_ok else None
 

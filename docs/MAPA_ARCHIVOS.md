@@ -77,6 +77,7 @@ Corre en la Pi como servicio (`bridge.service`). Traduce los mensajes MQTT de la
 - `gpsd_stream.py`: lee `gpsd` (satélites usados, HDOP, error horizontal, fix crudo) y calcula el indicador de GPS
   verde / ámbar / rojo que muestra la app.
 - `move_mapping.py`: convierte la orden del joystick `{dir, speed}` en velocidad lineal y angular.
+- `global_mode_cmd.py`: el pedido de modo global de la app (GPS / Prueba) y lo que se informa en `robot/status`.
 - `estop_latch.py`: recuerda si el e-stop está activo, para informarlo a la app.
 - `status_alert.py`: elige qué alerta se muestra en la app cuando hay varias.
 - `actuator_relay.py`: arma los pedidos de la app para los motores de corte.
@@ -221,6 +222,7 @@ Cadena de las órdenes de movimiento: algoritmos y app → `twist_mux` (elige po
 **Utilidades compartidas**
 - `node_utils.py`: arranque y apagado comunes (al cerrar, los nodos mandan velocidad cero).
 - `tf_utils.py`: pedir la posición del robot.
+- `global_mode.py`: el modo global GPS / PRUEBA (rectángulo local en `odom` cuando el GPS no da) y el paso a `stop` al cambiarlo.
 - `turn_limits.py`: la velocidad de giro en el lugar que comparten el seguidor, `random_walk` y `perimeter` (0,9 a 1,0 rad/s), y el giro en arco (`arc_turn`) para el pasto.
 - `odom_pose.py`: la posición del robot desde `/odometry/global` (10 Hz), más barata que escuchar `/tf` (25 Hz) en la Pi.
   La usan `coverage_map`, `geofence_node` y `waypoint_follower`; el bridge hace lo mismo con su propio código.

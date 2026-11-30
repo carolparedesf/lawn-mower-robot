@@ -2621,6 +2621,338 @@ def run_arc_turn():
           f'nunca sale del cerco al girar (minimo {st["edge_min"]:.2f} m del borde): safety_gate no lo frena')
 
 
+def run_global_mode():
+    print('\n[25] modo global GPS / PRUEBA: mode_manager, geofence_node (rectangulo en odom), safety_gate, cuchilla y algoritmos')
+    import yaml
+    from lawnbot_nav.blade_controller import BladeController
+    from lawnbot_nav.coverage_map import CoverageMap
+    from lawnbot_nav.coverage_parallel import CoverageParallel
+    from lawnbot_nav.fake_robot import FakeRobot
+    from lawnbot_nav.geofence_logic import signed_distance
+    from lawnbot_nav.geofence_node import GeofenceNode
+    from lawnbot_nav.global_mode import make_test_area
+    from lawnbot_nav.mode_manager import ModeManager
+    from lawnbot_nav.perimeter import Perimeter
+    from lawnbot_nav.random_walk import RandomWalk
+    from lawnbot_nav.safety_gate import SafetyGate
+    from lawnbot_nav.waypoint_follower import WaypointFollower
+    cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
+    load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
+    launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
+
+    # ── mode_manager: siempre arranca en GPS; el cambio pasa el submodo a stop ──
+    mm = make(ModeManager, **load('mode_manager.yaml', 'mode_manager'))
+    mm_tick = mm.timer(0.1)
+    gm = lambda node=mm: node.pubs['nav/global_mode'].last.data      # noqa: E731
+    active = lambda: mm.pubs['nav/active_mode'].last.data             # noqa: E731
+
+    def heartbeat(mode, seconds):
+        for _ in range(int(round(seconds / 0.1))):
+            R.advance(0.1)
+            mm.subs['robot_mode'](R.String(mode))
+            mm_tick()
+
+    check(gm() == 'gps', 'mode_manager arranca en modo global GPS (/nav/global_mode latched)')
+    heartbeat('auto_random', 1.0)
+    check(active() == 'auto_random', '   submodo auto_random vigente')
+    mm.subs['global_mode_request'](R.String('test'))
+    check(gm() == 'test' and active() == 'stop', 'pedido de PRUEBA: modo global test y el submodo pasa a stop en el acto')
+    heartbeat('auto_random', 3.0)
+    check(active() == 'stop', '   el heartbeat viejo (auto_random) no lo reactiva')
+    heartbeat('stop', 0.3)
+    heartbeat('auto_random', 0.3)
+    check(active() == 'auto_random' and gm() == 'test', '   el bridge manda stop y despues el usuario elige el submodo de nuevo')
+    mm.subs['global_mode_request'](R.String('cualquiera'))
+    check(gm() == 'test' and active() == 'auto_random', 'pedido invalido: no cambia nada')
+    mm.subs['global_mode_request'](R.String('gps'))
+    check(gm() == 'gps' and active() == 'stop', 'volver a GPS tambien pasa a stop')
+    check(gm(make(ModeManager)) == 'gps', 'mode_manager reiniciado (nav.launch.py de nuevo): siempre GPS')
+    check("executable='mode_manager'" in launch and 'global_mode' not in launch,
+          '   nav.launch.py no tiene argumento de modo global: se elige solo desde la app')
+
+    # ── geofence_node: el rectangulo local en odom ──
+    g = make(GeofenceNode, conversion_mode='datum', datum_lat=LAT0, datum_lng=LNG0, persist_path='',
+             **{k: v for k, v in load('geofence.yaml', 'geofence_node').items()
+                if k.startswith('test_') or k.startswith('hysteresis')})
+    g_tick, g_maintain = g.timer(0.1), g.timer(1.0)
+    last = lambda name: g.pubs[name].last                               # noqa: E731
+    local = {'pose': None}                                              # pose de ekf_local (odom); None = no llega
+    gps = {'pose': (10.0, 11.0, 0.0)}                                   # pose de ekf_global (map); None = sin GPS
+
+    def g_run(n=1):
+        for _ in range(n):
+            R.advance(0.1)
+            if gps['pose'] is not None and 'odometry/global' in g.subs:
+                g.subs['odometry/global'](R.Odometry('map', 'base_footprint', *gps['pose']))
+            if local['pose'] is not None and 'odometry/local' in g.subs:
+                g.subs['odometry/local'](R.Odometry('odom', 'base_footprint', *local['pose']))
+            g_tick()
+        g_maintain()
+
+    g.subs['geofence_raw'](R.String(geo_json(SQUARE_LL)))
+    g_run(6)
+    check(last('geofence/status').data == 'OK' and last('geofence/inside').data is True
+          and last('geofence/polygon').header.frame_id == 'map', 'modo GPS: cerco GPS en map, OK y adentro (como siempre)')
+    check('odometry/local' not in g.subs and not last('geofence/test_area').polygon.points,
+          '   sin suscripcion a /odometry/local y /geofence/test_area vacio')
+
+    g.subs['nav/global_mode'](R.String('test'))
+    gps['pose'] = None                                                  # el GPS no da
+    g_run(1)
+    check('odometry/local' in g.subs and last('geofence/status').data == 'NO_POSE'
+          and last('geofence/inside').data is False, 'PRUEBA sin pose de odometria todavia: NO_POSE e inside false')
+    local['pose'] = (100.0, 50.0, 0.3)
+    g_run(1)
+    rect = make_test_area(100.0, 50.0, 0.3, 4.0, 4.0, 0.5)
+    poly = last('geofence/polygon')
+    got = [(p.x, p.y) for p in poly.polygon.points]
+    check(poly.header.frame_id == 'odom' and len(got) == 4 and all(math.dist(a, b) < 1e-6 for a, b in zip(got, rect)),
+          'con la primera pose de /odometry/local: cerco de 4 x 4 m en odom, borde de atras 0,5 m detras del robot')
+    check([(p.x, p.y) for p in last('geofence/test_area').polygon.points] == got,
+          '   el mismo rectangulo en /geofence/test_area (RViz y bridge)')
+    check(last('geofence/status').data == 'OK', '   status OK sin conversion GPS (no hay WAITING_CONVERSION ni NO_POSE por el GPS)')
+    g_run(5)
+    check(last('geofence/inside').data is True and abs(last('geofence/distance_to_edge').data - 0.5) < 1e-3,
+          '   adentro (con la histeresis de siempre), a 0,5 m del borde de atras')
+    local['pose'] = (100.0 + 3.6 * math.cos(0.3), 50.0 + 3.6 * math.sin(0.3), 0.3)
+    g_run(2)
+    check(last('geofence/inside').data is False and last('geofence/distance_to_edge').data < 0.0,
+          'el robot pasa el borde de adelante (3,6 m > 3,5 m): inside false')
+    local['pose'] = (101.0, 50.2, 0.3)
+    g_run(5)
+    check(last('geofence/inside').data is True, '   vuelve a entrar: inside true; el rectangulo no se mueve con el robot')
+    local['pose'] = None
+    for _ in range(8):
+        g_run(1)
+    check(last('geofence/status').data == 'NO_POSE' and last('geofence/inside').data is False,
+          'sin /odometry/local (timeout de la pose): NO_POSE e inside false (sigue la falla segura)')
+    local['pose'] = (101.0, 50.2, 0.3)
+    g_run(6)
+
+    # ── cuchilla: en prueba, fuera_del_cerco contra el rectangulo local ──
+    bl = make(BladeController, **load('blade_controller.yaml', 'blade_controller'))
+    bl_tick = bl.timer(0.1)
+
+    def blade_run(seconds):
+        for _ in range(int(round(seconds / 0.1))):
+            g_run(1)
+            bl.subs['geofence/inside'](last('geofence/inside'))
+            for topic, value in (('cutter/enable', True), ('trimmer/enable', True), ('vision/grass_present', True)):
+                bl.subs[topic](R.Bool(value))
+            for b in ('bumper/B1_front_left', 'bumper/B2_front_right', 'bumper/B3_left', 'bumper/B4_right', 'bumper/B5_back'):
+                bl.subs[b](R.Bool(False))
+            bl.subs['coverage/cell_passes'](R.Int32(0))
+            bl.subs['imu/tilt_deg'](R.Float32(1.0))
+            bl_tick()
+
+    blade_run(2.5)
+    check(bl.pubs['cutter/cmd'].last.data == 0.9, 'PRUEBA adentro del rectangulo: la cuchilla corta (0,90)')
+    local['pose'] = (104.0, 51.3, 0.3)
+    blade_run(0.3)
+    check(bl.pubs['cutter/cmd'].last.data == 0.0 and 'fuera_del_cerco' in bl.pubs['blade/status'].last.data,
+          '   fuera del rectangulo: 0 y fuera_del_cerco (decision a)')
+    local['pose'] = (101.0, 50.2, 0.3)
+    blade_run(0.6)
+    bl.subs['estop'](R.Bool(True))
+    blade_run(0.2)
+    check(bl.pubs['cutter/cmd'].last.data == 0.0 and 'estop' in bl.pubs['blade/status'].last.data,
+          '   el estop la sigue apagando en prueba')
+    bl.subs['estop'](R.Bool(False))
+
+    g.subs['nav/global_mode'](R.String('gps'))
+    gps['pose'] = (10.0, 11.0, 0.0)
+    g_run(6)
+    check(last('geofence/polygon').header.frame_id == 'map' and len(last('geofence/polygon').polygon.points) == 4
+          and not last('geofence/test_area').polygon.points and 'odometry/local' not in g.subs
+          and last('geofence/status').data == 'OK',
+          'de vuelta a GPS: cerco GPS en map, test_area vacio y sin /odometry/local')
+
+    # ── safety_gate: tope de velocidad solo en automaticos; freno y sensores siguen ──
+    gate = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
+    gate_tick = gate.timer(0.05)
+    sonar = {'left': 1.5, 'center': 1.5, 'right': 1.5}
+    st = {'inside': True, 'front': False, 'mute_sonar': False}
+
+    def gate_drive(v, seconds=0.3):
+        for _ in range(int(round(seconds / 0.05))):
+            t = R.Twist()
+            t.linear.x, t.angular.z = v, 0.0
+            gate.subs['cmd_vel_mux'](t)
+            gate.subs['geofence/inside'](R.Bool(st['inside']))
+            R.advance(0.05)
+            if not st['mute_sonar']:
+                for name, value in sonar.items():
+                    gate.subs[f'sonar/{name}'](R.Range(value))
+            for b in ('bumper/B1_front_left', 'bumper/B2_front_right'):
+                gate.subs[b](R.Bool(st['front'] and b.endswith('left')))
+            gate_tick()
+        return gate.pubs['cmd_vel'].last.linear.x
+
+    gate.subs['geofence/status'](R.String('OK'))
+    gate.subs['nav/active_mode'](R.String('auto_random'))
+    check(abs(gate_drive(0.4) - 0.4) < 1e-9, 'GPS en auto_random: 0,4 m/s pasa (sin tope extra)')
+    gate.subs['nav/global_mode'](R.String('test'))
+    for mode in ('auto_random', 'auto_parallel', 'auto_perimeter'):
+        gate.subs['nav/active_mode'](R.String(mode))
+        check(abs(gate_drive(0.4) - 0.2) < 1e-9, f'PRUEBA en {mode}: 0,4 m/s -> 0,2 (test_max_linear)')
+    gate.subs['nav/active_mode'](R.String('manual'))
+    check(abs(gate_drive(0.45) - 0.45) < 1e-9, 'PRUEBA en manual: 0,45 m/s pasa (sin tope extra, decision d)')
+    gate.subs['nav/active_mode'](R.String('auto_random'))
+    st['inside'] = False
+    check(gate_drive(0.2) == 0.0 and gate.pubs['nav/safety_alert'].last.data == 'outside_fence',
+          'PRUEBA fuera del rectangulo en automatico: cero y outside_fence')
+    st['inside'] = True
+    st['front'] = True
+    check(gate_drive(0.2) == 0.0, 'PRUEBA: el bumper frontal sigue frenando')
+    st['front'] = False
+    sonar['center'] = 0.08
+    check(gate_drive(0.2) == 0.0, 'PRUEBA: el sonar sigue frenando')
+    sonar['center'] = 1.5
+    st['mute_sonar'] = True
+    check(gate_drive(0.2, 1.5) == 0.0 and gate.pubs['nav/safety_alert'].last.data == 'sensor_timeout',
+          'PRUEBA: el timeout de sensores sigue frenando (sensor_timeout)')
+    st['mute_sonar'] = False
+
+    # ── los algoritmos siguen el frame del cerco ──
+    rect_odom = _polygon(make_test_area(0.0, 0.0, 0.0, 4.0, 4.0, 0.5), frame='odom')
+    rect_map = _polygon(SQUARE_XY)
+    cov = make(CoverageParallel, **load('coverage.yaml', 'coverage_parallel'))
+    cov.subs['nav/active_mode'](R.String('stop'))
+    cov.subs['geofence/polygon'](rect_odom)
+    check(cov.frame_id == 'odom' and cov.params.margin == 0.5, 'coverage_parallel con el cerco en odom: ruta en odom, margen 0,5 m')
+    R.set_pose('odom', 'base_footprint', 0.0, 0.0)
+    cov.subs['nav/active_mode'](R.String('auto_parallel'))
+    path = cov.pubs['follower/path'].last
+    pts = [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+    rect_pts = make_test_area(0.0, 0.0, 0.0, 4.0, 4.0, 0.5)
+    check(path.header.frame_id == 'odom' and len(pts) >= 20 and min(signed_distance(q, rect_pts) for q in pts) >= 0.35 - 1e-9,
+          f'   genera el paralelo dentro del rectangulo ({len(pts) // 2} lineas, a >= 0,35 m del borde)')
+    cov.subs['nav/active_mode'](R.String('stop'))
+    cov.subs['geofence/polygon'](rect_map)
+    check(cov.frame_id == 'map' and cov.params.margin == 1.0, '   cerco GPS de nuevo: map y margen 1 m')
+
+    f = make(WaypointFollower, **load('waypoint_follower_map.yaml', 'waypoint_follower'))
+    f.subs['follower/path'](R.Path('map', [(1.0, 1.0), (3.0, 1.0)]))
+    check(f.core.route is not None and f.frame_id == 'map', 'seguidor en GPS: ruta en map')
+    f.subs['nav/global_mode'](R.String('test'))
+    check(f.core.route is None and f.frame_id == 'odom', '   PRUEBA: descarta la ruta en map y pasa a odom')
+    f.subs['nav/active_mode'](R.String('auto_parallel'))
+    check('odometry/local' in f.subs and 'odometry/global' not in f.subs, '   al activarse escucha /odometry/local (no la del GPS)')
+    f.subs['follower/path'](R.Path('map', [(1.0, 1.0), (3.0, 1.0)]))
+    check(f.core.route is None, '   rechaza una ruta en map')
+    f.subs['follower/path'](R.Path('odom', pts))
+    check(f.core.route is not None, '   acepta la ruta del paralelo en odom')
+    f.subs['nav/active_mode'](R.String('stop'))
+    R.advance(0.1)
+    f.timer(0.05)()
+
+    rw = make(RandomWalk, **load('random_walk.yaml', 'random_walk'))
+    rw.subs['geofence/polygon'](rect_odom)
+    check(rw.frame_id == 'odom' and rw.core.p.edge_distance == 0.8, 'random_walk con el cerco en odom: franja del borde 0,8 m')
+    rw.subs['geofence/polygon'](rect_map)
+    check(rw.frame_id == 'map' and rw.core.p.edge_distance == 1.5, '   cerco GPS: map y 1,5 m')
+    pm = make(Perimeter, **load('perimeter.yaml', 'perimeter'))
+    pm.subs['geofence/polygon'](rect_odom)
+    check(pm.geofence_frame == 'odom' and pm.centroid is not None, 'perimeter: centroide del cerco en odom')
+
+    cm = make(CoverageMap, **load('coverage_map.yaml', 'coverage_map'))
+    cm_tick = cm.timer(0.1)
+    check('odometry/global' in cm.subs and 'odometry/local' not in cm.subs, 'coverage_map en GPS: pose de /odometry/global')
+    cm.subs['geofence/polygon'](rect_odom)
+    check('odometry/local' in cm.subs and 'odometry/global' not in cm.subs and cm.grid is not None,
+          '   cerco en odom: grilla nueva y pose de /odometry/local (un solo topic)')
+    cm.subs['odometry/local'](R.Odometry('odom', 'base_footprint', 1.0, 0.0, 0.0))
+    R.advance(0.1)
+    cm_tick()
+    check(cm.pubs['coverage/cell_passes'].last.data >= 0, '   publica las pasadas de la celda: la cuchilla no queda en pasadas_desconocidas')
+
+    # ── lazo cerrado sin GPS: random_walk + geofence_node + safety_gate + fake_robot en odom ──
+    field = load('sim_field.yaml', 'fake_robot')
+    robot_node = make(FakeRobot, **dict(field, frame_id='odom', x=5.0, y=5.0, yaw=0.0))
+    g2 = make(GeofenceNode, conversion_mode='datum', datum_lat=LAT0, datum_lng=LNG0, persist_path='')
+    rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), seed=3))
+    gate = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
+    fake_tick, sensors_tick = robot_node.timer(0.02), robot_node.timer(0.2)
+    g2_tick, rw_tick, gate_tick = g2.timer(0.1), rw.timer(0.05), gate.timer(0.05)
+    for n in (g2, rw, gate):
+        if 'nav/global_mode' in n.subs:
+            n.subs['nav/global_mode'](R.String('test'))
+    loop = {'sent': {}, 'next_s': 0.0, 'next_g': 0.0, 'next_c': R.MONO['t'], 'mode_t': -1, 'xy': [], 'vmax': 0.0,
+            'override': None}
+
+    def new(pub, key):
+        out = pub.sent[loop['sent'].get(key, 0):]
+        loop['sent'][key] = len(pub.sent)
+        return out
+
+    def step():
+        R.advance(0.02)
+        t = R.MONO['t']
+        if int(t) != loop['mode_t']:
+            loop['mode_t'] = int(t)
+            for n in (rw, gate):
+                n.subs['nav/active_mode'](R.String('auto_random'))
+        fake_tick()
+        r = robot_node.robot
+        if t >= loop['next_s']:
+            loop['next_s'] = t + 0.2
+            sensors_tick()
+            for name, pub in list(robot_node.sonar_pubs.items()) + list(robot_node.bumper_pubs.items()):
+                topic = f'sonar/{name}' if name in robot_node.sonar_pubs else name
+                for m in new(pub, topic):
+                    for n in (rw, gate):
+                        if topic in n.subs:
+                            n.subs[topic](m)
+        if t >= loop['next_g']:                                         # ekf_local y geofence_node a 10 Hz
+            loop['next_g'] = t + 0.1
+            g2.subs['odometry/local'](R.Odometry('odom', 'base_footprint', r.x, r.y, r.yaw))
+            g2_tick()
+            for topic, nodes in (('geofence/inside', (gate,)), ('geofence/distance_to_edge', (rw,)),
+                                 ('geofence/status', (rw, gate)), ('geofence/polygon', (rw,))):
+                for m in new(g2.pubs[topic], topic):
+                    for n in nodes:
+                        if topic in n.subs:
+                            n.subs[topic](m)
+        if t >= loop['next_c']:
+            loop['next_c'] += 0.05
+            rw_tick()
+            for m in new(rw.pubs['cmd_vel_random'], 'rw'):
+                if loop['override'] is None:
+                    gate.subs['cmd_vel_mux'](m)
+            if loop['override'] is not None:
+                tw = R.Twist()
+                tw.linear.x = loop['override']
+                gate.subs['cmd_vel_mux'](tw)
+            n0 = len(gate.pubs['cmd_vel'].sent)
+            gate_tick()
+            for m in gate.pubs['cmd_vel'].sent[n0:]:
+                loop['vmax'] = max(loop['vmax'], abs(m.linear.x))
+                robot_node.subs['cmd_vel'](m)
+        loop['xy'].append((r.x, r.y))
+
+    for _ in range(int(240.0 / 0.02)):
+        step()
+    area = make_test_area(5.0, 5.0, 0.0, 4.0, 4.0, 0.5)
+    dmin = min(signed_distance(q, area) for q in loop['xy'])
+    cells = {(int(x * 2), int(y * 2)) for x, y in loop['xy']}
+    check(rw.frame_id == 'odom' and rw.centroid is not None, 'sin GPS: random_walk recibe el rectangulo en odom')
+    check(dmin > 0.0 and len(cells) >= 20,
+          f'240 s en auto_random rebotando en el rectangulo: nunca sale (minimo {dmin:.2f} m del borde), {len(cells)} celdas de 0,5 m')
+    check(loop['vmax'] <= 0.2 + 1e-9, f'   velocidad lineal maxima {loop["vmax"]:.2f} m/s (tope 0,2 del modo prueba)')
+
+    # un algoritmo que empuja derecho hacia afuera: safety_gate lo frena al salir del rectangulo
+    rw.subs['nav/active_mode'](R.String('stop'))
+    r = robot_node.robot
+    r.x, r.y, r.yaw = 5.0, 5.0, 0.0
+    loop['override'] = 0.2
+    loop['xy'] = []
+    for _ in range(int(40.0 / 0.02)):
+        step()
+    out = -min(signed_distance(q, area) for q in loop['xy'])
+    check(0.0 < out < 0.15 and abs(robot_node.robot.v) < 1e-6,
+          f'orden fija de 0,2 m/s hacia afuera: safety_gate frena al salir ({out:.2f} m afuera) y queda quieto (outside_fence)')
+
+
 if __name__ == '__main__':
     run_geofence_datum()
     run_geofence_navsat()
@@ -2648,4 +2980,5 @@ if __name__ == '__main__':
     run_imu_watchdog()
     run_follower_map()
     run_arc_turn()
+    run_global_mode()
     print(f"\n{CHECKS['ok']} comprobaciones OK")

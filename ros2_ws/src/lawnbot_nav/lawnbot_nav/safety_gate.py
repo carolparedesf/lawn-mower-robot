@@ -19,7 +19,8 @@ from std_msgs.msg import Bool, String
 
 from lawnbot_nav.safety_logic import (ALERT_OUTSIDE_FENCE, SafetyParams, SafetyState, SonarLimiter,
                                       apply_safety, fence_alert, fence_blocks_motion, ignored_sonars,
-                                      imu_blocks_motion, merge_alerts, parse_alert_in)
+                                      clamp_magnitude, imu_blocks_motion, merge_alerts, parse_alert_in,
+                                      speed_cap_for_test_mode)
 
 LATCHED = QoSProfile(
     history=HistoryPolicy.KEEP_LAST, depth=1,
@@ -55,6 +56,8 @@ class SafetyGate(Node):
         # En auto_perimeter los sonares laterales no cuentan (el central y los bumpers siguen protegiendo)
         self.declare_parameter('ignore_side_sonars_in_perimeter', True)
         self.declare_parameter('mode_timeout', 3.0)
+        # Modo prueba (/nav/global_mode 'test'): tope de la velocidad lineal en los submodos automaticos (manual sin tope extra)
+        self.declare_parameter('test_max_linear', 0.2)
         # Freno por cerco en modos automaticos; /geofence/inside sin llegar en este tiempo [s] cuenta como afuera
         self.declare_parameter('geofence_brake', True)
         self.declare_parameter('geofence_timeout', 1.0)
@@ -122,6 +125,10 @@ class SafetyGate(Node):
         self.create_subscription(Twist, gp('input_topic').value, self.on_input, 10)
         self.create_subscription(String, 'nav/alert_in', self.on_alert_in, 10)
         self.create_subscription(String, 'nav/active_mode', self.on_mode, LATCHED)
+        self.global_mode = 'gps'
+        self.test_cap_on = False
+        self.test_max_linear = self.get_parameter('test_max_linear').value
+        self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
         self.create_subscription(Bool, 'geofence/inside', self.on_inside, 10)
         self.create_subscription(String, 'geofence/status', self.on_fence_status, LATCHED)
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
@@ -142,6 +149,9 @@ class SafetyGate(Node):
         self.v_in = msg.linear.x
         self.w_in = msg.angular.z
         self.last_in = time.monotonic()
+
+    def on_global_mode(self, msg):
+        self.global_mode = msg.data.strip().lower()
 
     def on_mode(self, msg):
         self.active_mode = msg.data
@@ -227,6 +237,14 @@ class SafetyGate(Node):
         external = {src: (alert, now - t) for src, (alert, t) in self.external_alerts.items()}
         active = {alert for alert, age in external.values() if age <= self.alert_ttl}
         state = self.build_state(now, active)
+        cap = speed_cap_for_test_mode(self.global_mode, self.active_mode, now - self.mode_time <= self.mode_timeout,
+                                   self.test_max_linear)
+        if (cap is not None) != self.test_cap_on:
+            self.test_cap_on = cap is not None
+            self.get_logger().info(f'modo prueba: velocidad lineal hasta {cap} m/s' if cap is not None
+                                   else 'sin tope extra de velocidad del modo prueba')
+        if cap is not None:
+            v_cmd = clamp_magnitude(v_cmd, cap)
         v, w, local_alert = apply_safety(v_cmd, w_cmd, state, self.params, limiter=self.limiter, now=now)
         if fence_alert(state.outside_fence_auto, self.inside, now - self.inside_time, self.fence_status,
                        self.geofence_timeout):

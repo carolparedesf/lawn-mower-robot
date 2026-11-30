@@ -32,7 +32,8 @@ from tf2_ros import Buffer
 from lawnbot_nav.active_resources import ActiveResources, Sub
 from lawnbot_nav.auto_start import (BLOCKED, START, TIMEOUT, AutoStart,
                                     AutoStartInputs)
-from lawnbot_nav.odom_pose import OdomPose
+from lawnbot_nav.global_mode import FENCE_FRAME, POSE_TOPIC, TEST, parse_global_mode
+from lawnbot_nav.odom_pose import FencePose, OdomPose
 from lawnbot_nav.pure_pursuit import (ERROR, IDLE, RUNNING, FollowerParams,
                                       WaypointFollowerCore)
 from lawnbot_nav.tf_utils import lookup_pose
@@ -86,6 +87,9 @@ class WaypointFollower(Node):
         d('auto_start_timeout_s', 30.0)
         d('require_geofence_for_auto_start', True)
         d('max_path_points', 1000)
+        # Modo global (global_mode.py): con true, en modo prueba la ruta y la pose pasan a odom (/odometry/local)
+        d('follow_global_mode', False)
+        d('test_pose_topic', POSE_TOPIC[FENCE_FRAME[TEST]])
         d('arc_turn', False)                  # pasto: girar avanzando (ninguna rueda hacia atras) en vez de en el lugar
         d('arc_linear', ARC_LINEAR)           # m/s: piso de v del giro en arco
         d('wheel_separation', WHEEL_SEPARATION)   # config/robot_geometry.yaml
@@ -147,14 +151,17 @@ class WaypointFollower(Node):
 
         # Pose: Odometry (pose_topic) o TF. Junto con /geofence/inside y el timer, solo con el modo en allowed_modes
         pose_topic = gp('pose_topic').value
-        self.odom_pose = (OdomPose(self, pose_topic, self.frame_id, self.base_frame, subscribe=False)
-                          if pose_topic else None)
+        self.follow_global = gp('follow_global_mode').value and bool(pose_topic)
+        if self.follow_global:
+            self.odom_pose = FencePose(self, self.base_frame, {self.frame_id: pose_topic,
+                                                               FENCE_FRAME[TEST]: gp('test_pose_topic').value},
+                                       frame=self.frame_id, subscribe=False)
+        else:
+            self.odom_pose = (OdomPose(self, pose_topic, self.frame_id, self.base_frame, subscribe=False)
+                              if pose_topic else None)
+        self.gps_frame = self.frame_id
         self.tf_buffer = None if self.odom_pose else Buffer()
-        fast = [Sub(Bool, 'geofence/inside', self.on_geofence_inside, 10, required=False)]
-        if self.odom_pose:
-            msg_type, topic, callback, qos = self.odom_pose.sub_args()
-            fast.append(Sub(msg_type, topic, callback, qos, required=False))
-        self.res = ActiveResources(self, 1.0 / gp('rate_hz').value, self.tick, fast, tf_buffer=self.tf_buffer)
+        self.res = ActiveResources(self, 1.0 / gp('rate_hz').value, self.tick, self.fast_subs(), tf_buffer=self.tf_buffer)
 
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
         self.state_pub = self.create_publisher(String, 'follower/state', LATCHED)
@@ -165,6 +172,8 @@ class WaypointFollower(Node):
         self.create_subscription(String, 'nav/active_mode', self.on_mode, LATCHED)
         self.create_subscription(Twist, 'cmd_vel_manual', self.on_manual, 10)
         self.create_subscription(Bool, 'estop', self.on_estop, 10)
+        if self.follow_global:
+            self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
 
         self.create_timer(1.0, self.log_status)
         if not self.require_mode:
@@ -205,6 +214,29 @@ class WaypointFollower(Node):
         if self.auto.on_mode(msg.data, self.active_mode_time):
             self.core.rearm()       # elegir el modo (o arrancar con el modo vigente) es una accion consciente
             self.get_logger().info(f"modo '{msg.data}': auto-inicio armado (espera ruta y cerco OK)")
+
+    def fast_subs(self):
+        """Suscripciones que existen solo mientras el modo esta en allowed_modes: /geofence/inside y la pose."""
+        fast = [Sub(Bool, 'geofence/inside', self.on_geofence_inside, 10, required=False)]
+        if self.odom_pose:
+            msg_type, topic, callback, qos = self.odom_pose.sub_args()
+            fast.append(Sub(msg_type, topic, callback, qos, required=False))
+        return fast
+
+    def on_global_mode(self, msg):
+        """Modo GPS: ruta y pose en map. Modo prueba: en odom. Al cambiar se descarta la ruta (era del otro frame)."""
+        mode = parse_global_mode(msg.data)
+        frame = FENCE_FRAME[TEST] if mode == TEST else self.gps_frame
+        if mode is None or frame == self.frame_id:
+            return
+        if self.core.state == RUNNING:
+            self.send_zero()
+        self.core.disable()
+        self.core.clear_route()
+        self.frame_id = frame
+        self.odom_pose.set_frame(frame)
+        self.res.set_subs(self.fast_subs())
+        self.get_logger().warn(f"modo global '{mode}': ruta descartada; pose y rutas en {frame} (/{self.odom_pose.topic})")
 
     def on_geofence_status(self, msg):
         self.geofence_status = msg.data

@@ -27,6 +27,7 @@ from lawnbot_nav.perimeter_logic import (PerimeterCore, PerimeterInputs,
 from lawnbot_nav.robot_geometry import CORNER_SONAR_ANGLE_DEG
 from lawnbot_nav.sensor_cache import (BUMPER_BACK, BUMPER_FRONT, SONARS,
                                       SensorCache)
+from lawnbot_nav.global_mode import FENCE_FRAME, TEST, fence_frame
 from lawnbot_nav.tf_utils import lookup_pose
 
 LATCHED = QoSProfile(
@@ -79,6 +80,7 @@ class Perimeter(Node):
         self.tf_buffer = Buffer()
         self.tf_warned = False
         self.geofence_frame = gp('geofence_frame_id').value
+        self.gps_geofence_frame = self.geofence_frame
         self.centroid = None
         self.side_sonar = f'sonar/{params.side}'
         self.side_bumper = 'bumper/B3_left' if params.side == 'left' else 'bumper/B4_right'
@@ -123,6 +125,10 @@ class Perimeter(Node):
 
     def on_polygon(self, msg):
         points = [(p.x, p.y) for p in msg.polygon.points]
+        frame = fence_frame(msg.header.frame_id, self.geofence_frame)
+        if frame != self.geofence_frame and frame in (self.gps_geofence_frame, FENCE_FRAME[TEST]):
+            self.geofence_frame = frame         # modo global: map (GPS) u odom (prueba)
+            self.get_logger().info(f'cerco en {frame}')
         frame_ok = (not msg.header.frame_id) or msg.header.frame_id == self.geofence_frame
         self.centroid = polygon_centroid(points) if len(points) >= 3 and frame_ok else None
 

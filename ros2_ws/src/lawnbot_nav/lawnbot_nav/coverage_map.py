@@ -26,7 +26,8 @@ from std_msgs.msg import Float32, Int32, String
 
 from lawnbot_nav.coverage_map_logic import CoverageGrid
 from lawnbot_nav.node_utils import spin_with_cleanup
-from lawnbot_nav.odom_pose import DEFAULT_TOPIC as ODOM_TOPIC, OdomPose
+from lawnbot_nav.global_mode import FENCE_FRAME, POSE_TOPIC, TEST, fence_frame
+from lawnbot_nav.odom_pose import DEFAULT_TOPIC as ODOM_TOPIC, FencePose
 from lawnbot_nav.sensor_cache import SONARS, SensorCache
 from lawnbot_nav.robot_geometry import CORNER_SONAR_ANGLE_DEG, SONAR_MOUNTS, sonar_yaws
 
@@ -54,6 +55,7 @@ class CoverageMap(Node):
         d('frame_id', 'map')
         d('base_frame', 'base_footprint')
         d('pose_topic', ODOM_TOPIC)            # nav_msgs/Odometry de base_frame en frame_id (ekf_global)
+        d('test_pose_topic', POSE_TOPIC[FENCE_FRAME[TEST]])   # modo prueba: cerco en odom, pose de ekf_local
         d('pose_timeout', 0.5)
         d('hysteresis', 0.15)
         d('origin_source', 'navsat')           # navsat: servicio toLL | param: origin_lat/origin_lng | none: sin origin_ll
@@ -102,7 +104,11 @@ class CoverageMap(Node):
         self.cache = SensorCache()
         self.last_map_pub = 0.0
         self.last_pose = None
-        self.odom_pose = OdomPose(self, gp('pose_topic').value, self.frame_id, self.base_frame)
+        # La pose sigue al frame del cerco: map (GPS) u odom (modo prueba); escucha un solo topic a la vez
+        self.gps_frame = self.frame_id
+        self.odom_pose = FencePose(self, self.base_frame, {self.frame_id: gp('pose_topic').value,
+                                                           FENCE_FRAME[TEST]: gp('test_pose_topic').value},
+                                   frame=self.frame_id)
 
         self.passes_pub = self.create_publisher(Int32, 'coverage/cell_passes', 10)
         self.map_pub = self.create_publisher(String, 'coverage/map', 10)
@@ -120,6 +126,12 @@ class CoverageMap(Node):
 
     def on_polygon(self, msg):
         points = [(p.x, p.y) for p in msg.polygon.points]
+        frame = fence_frame(msg.header.frame_id, self.frame_id)
+        if frame != self.frame_id and frame in (self.gps_frame, FENCE_FRAME[TEST]):
+            self.frame_id = frame                   # modo global: el mapa de pasadas se arma en el frame del cerco
+            self.odom_pose.set_frame(frame)
+            self.polygon = self.grid = self.last_pose = None
+            self.get_logger().warn(f'cerco en {frame}: mapa de pasadas nuevo, pose de /{self.odom_pose.topic}')
         frame_ok = (not msg.header.frame_id) or msg.header.frame_id == self.frame_id
         poly = points if len(points) >= 3 and frame_ok else None
         if poly == self.polygon:
@@ -207,7 +219,7 @@ class CoverageMap(Node):
             self.last_map_pub = now
             robot = (pose.x, pose.y, pose.yaw) if pose is not None else None
             payload = self.grid.to_dict(robot, stamp=time.time())
-            if self.origin_ll is not None:
+            if self.origin_ll is not None and self.frame_id == self.gps_frame:   # en odom no hay lat/lng
                 payload['origin_ll'] = [self.origin_ll[0], self.origin_ll[1]]
             self.map_pub.publish(String(data=json.dumps(payload)))
 

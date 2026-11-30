@@ -8,6 +8,7 @@ class MqttConfig {
   static const String topicCmdGeofence = 'robot/cmd/geofence';
   static const String topicCmdActuator = 'robot/cmd/actuator';
   static const String topicCmdEstop = 'robot/cmd/estop';
+  static const String topicCmdGlobalMode = 'robot/cmd/global_mode';
 
   static const String topicPosition = 'robot/position';
   static const String topicStatus = 'robot/status';

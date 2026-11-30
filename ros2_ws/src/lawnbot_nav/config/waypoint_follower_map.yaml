@@ -7,6 +7,9 @@ waypoint_follower:
     frame_id: map
     base_frame: base_footprint
     pose_topic: odometry/global # pose de ekf_global (10 Hz) en vez de la TF (/tf a 25 Hz; CPU de la Pi)
+    # Modo global (app: GPS / Prueba): en modo prueba la ruta y la pose pasan a odom (/odometry/local, sin GPS)
+    follow_global_mode: true
+    test_pose_topic: odometry/local
     relative_to_start: false    # solo afecta a waypoints del YAML; las rutas por topic son absolutas
     waypoints: [0.0, 0.0]       # sin uso: la ruta llega por /follower/path
     loop: false

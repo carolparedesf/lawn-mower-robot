@@ -240,6 +240,17 @@ def ignored_sonars(ignore_sides: bool, mode, mode_fresh: bool) -> Tuple[str, ...
     return ()
 
 
+def speed_cap_for_test_mode(global_mode, mode, mode_fresh: bool, cap: float) -> Optional[float]:
+    """Tope extra de la velocidad lineal en MODO PRUEBA (global_mode 'test'): `cap` m/s salvo en manual vigente (ahi
+    la persona maneja y prueba la traccion). Con el modo viejo o desconocido tambien se aplica (falla segura).
+    None = sin tope extra (modo GPS, o cap <= 0)."""
+    if global_mode != 'test' or cap <= 0.0:
+        return None
+    if mode_fresh and mode == 'manual':
+        return None
+    return cap
+
+
 def parse_alert_in(text: str):
     """'fuente:alerta' -> (fuente, alerta). Sin ':' la fuente es 'desconocida'."""
     source, sep, alert = text.partition(':')

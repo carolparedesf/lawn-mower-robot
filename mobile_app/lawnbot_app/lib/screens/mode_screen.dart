@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/connection_provider.dart';
 import '../providers/robot_state_provider.dart';
 import '../theme/robo_theme.dart';
+import '../widgets/global_mode_selector.dart';
 import '../widgets/mode_card.dart';
 import '../widgets/robo_bottom_nav.dart';
 import '../widgets/robo_top_bar.dart';
@@ -54,6 +55,8 @@ class ModeScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
             children: [
+              const GlobalModeSelector(),
+              const SizedBox(height: 18),
               ModeCard(
                 icon: Icons.view_stream,
                 iconBg: RoboColors.statusBar,

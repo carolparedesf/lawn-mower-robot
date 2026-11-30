@@ -11,6 +11,9 @@ String stopMovePayload() => jsonEncode({'dir': 'stop', 'speed': 0.0});
 /// Payload of robot/cmd/mode (the bridge reads the "mode" key).
 String modePayload(String mode) => jsonEncode({'mode': mode});
 
+/// Payload of robot/cmd/global_mode: "gps" or "test".
+String globalModePayload(String mode) => jsonEncode({'mode': mode});
+
 /// Payload of robot/cmd/estop. The bridge only accepts the release.
 String estopReleasePayload() => jsonEncode({'active': false});
 
@@ -147,6 +150,16 @@ class ConnectionProvider extends ChangeNotifier {
     _publish(
       MqttConfig.topicCmdEstop,
       estopReleasePayload(),
+      qos: MqttQos.atLeastOnce,
+    );
+  }
+
+  /// Global mode "gps" | "test" (robot/cmd/global_mode, QoS 1). The robot
+  /// switches the submode to "stop": the user picks it again afterwards.
+  void setGlobalMode(String mode) {
+    _publish(
+      MqttConfig.topicCmdGlobalMode,
+      globalModePayload(mode),
       qos: MqttQos.atLeastOnce,
     );
   }

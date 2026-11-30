@@ -120,6 +120,7 @@ class EnElBridge(unittest.TestCase):
         f.active_mode, f.active_mode_time, f.battery_pct, f.battery_time = None, 0.0, None, 0.0
         f.alert, f.event, f.event_time, f.sim_datum = 'none', None, 0.0, None
         f.estop_latch = SimpleNamespace(active=False)
+        f.global_mode, f.test_area = 'gps', None
         f.relay = SimpleNamespace(outputs=lambda ok: (False, False, False))
         f.actuator_mode_ok = lambda: False
         f.motor_running = lambda name: False

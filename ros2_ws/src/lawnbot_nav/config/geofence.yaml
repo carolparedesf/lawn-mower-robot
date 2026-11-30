@@ -32,3 +32,12 @@ geofence_node:
     min_area: 2.0               # m2
     reconvert_period_s: 10.0    # s entre reconversiones mientras el servicio este disponible
     persist_path: ~/.ros/lawnbot_geofence.json   # el cerco se guarda en lat/lon; '' = no guardar
+
+    # MODO PRUEBA (app: Prueba, /nav/global_mode 'test'; al reiniciar siempre vuelve a GPS): sin cerco GPS ni conversion. El
+    # cerco pasa a ser un rectangulo en odom (ekf_local, /odometry/local) armado con la pose del robot al activar el modo:
+    # test_length m a lo largo del rumbo, empezando test_back m detras del robot, y test_width m centrado a los costados.
+    # inside / distance_to_edge / geofence_breach se miden contra el: safety_gate frena y la cuchilla se apaga al salir.
+    test_width: 4.0
+    test_length: 4.0
+    test_back: 0.5
+    test_pose_topic: odometry/local

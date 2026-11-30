@@ -26,6 +26,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from lawnbot_nav.coverage_logic import (CoverageParams, format_status,
                                         generate_coverage)
 from lawnbot_nav.node_utils import spin_with_cleanup
+from lawnbot_nav.global_mode import FENCE_FRAME, TEST, fence_frame
 from lawnbot_nav.tf_utils import lookup_pose
 from lawnbot_nav.turn_limits import WHEEL_SEPARATION
 
@@ -49,6 +50,8 @@ class CoverageParallel(Node):
         d('sweep_angle_deg', 0.0)          # usado solo si sweep_angle_auto es False
         d('start_nearest', True)
         d('turn_extension', 0.15)          # m; no puede superar a margin
+        # Modo prueba (cerco local en odom, ver global_mode.py): margen propio, el rectangulo es chico (4 x 4 m)
+        d('test_margin', 0.5)
         d('arc_turn', False)               # el seguidor gira en arco: se reserva wheel_separation / 2 del margen
         d('wheel_separation', WHEEL_SEPARATION)   # config/robot_geometry.yaml
         d('est_linear', 0.2)
@@ -67,6 +70,9 @@ class CoverageParallel(Node):
             turn_overshoot=gp('wheel_separation').value / 2.0 if gp('arc_turn').value else 0.0,
             est_linear=gp('est_linear').value, est_angular=gp('est_angular').value)
         self.frame_id = gp('frame_id').value
+        self.gps_frame = self.frame_id
+        self.gps_margin = self.params.margin
+        self.test_margin = gp('test_margin').value
         self.base_frame = gp('base_frame').value
         self.pose_timeout = gp('pose_timeout').value
         self.pose_wait_s = gp('pose_wait_s').value
@@ -102,6 +108,7 @@ class CoverageParallel(Node):
 
     def on_polygon(self, msg):
         points = [(p.x, p.y) for p in msg.polygon.points]
+        self.follow_fence_frame(msg.header.frame_id)
         self.polygon_frame_ok = (not msg.header.frame_id) or msg.header.frame_id == self.frame_id
         self.polygon = points if points and self.polygon_frame_ok else None
         if not self.polygon_frame_ok and points:
@@ -109,6 +116,15 @@ class CoverageParallel(Node):
                 f"cerco en el frame '{msg.header.frame_id}', se esperaba '{self.frame_id}'")
         if self.pending and self.wait_since is None:
             self.attempt()                  # el cerco llego (o cambio) mientras se esperaba
+
+    def follow_fence_frame(self, frame_id):
+        """El frame del cerco dice el modo global: map (GPS, margen normal) u odom (prueba, test_margin)."""
+        frame = fence_frame(frame_id, self.frame_id)
+        if frame == self.frame_id or frame not in (self.gps_frame, FENCE_FRAME[TEST]):
+            return
+        self.frame_id = frame
+        self.params.margin = self.test_margin if frame == FENCE_FRAME[TEST] else self.gps_margin
+        self.get_logger().warn(f'cerco en {frame}: ruta en {frame} con margen {self.params.margin} m')
 
     def on_mode(self, msg):
         mode = msg.data

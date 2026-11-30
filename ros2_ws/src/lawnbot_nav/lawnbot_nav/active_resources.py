@@ -70,6 +70,14 @@ class ActiveResources:
             self._listener = None
         self._started_at = None
 
+    def set_subs(self, subs: List[Sub]) -> None:
+        """Reemplaza las suscripciones (p. ej. la pose al cambiar el frame del cerco). Si estaba activo, se reinicia."""
+        was_running = self.running
+        self.stop()
+        self._specs = list(subs)
+        if was_running:
+            self.start()
+
     def ready(self, now: float) -> bool:
         """True cuando ya llegaron las entradas requeridas (y la TF), o paso max_warmup_s desde start()."""
         if not self.running:
