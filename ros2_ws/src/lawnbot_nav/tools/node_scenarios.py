@@ -2181,7 +2181,7 @@ def run_sonar_prefix():
     check('sonar/left' in own.subs and 'sonar_filtered/center' in own.subs, 'safety_gate: un topic propio de un sonar tiene prioridad sobre el prefijo')
     launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
     check("DeclareLaunchArgument('use_sonar_filter', default_value='true')" in launch, 'nav.launch.py: use_sonar_filter por defecto true')
-    check(launch.count('sonar_prefix, use_sim_time') + launch.count('sonar_prefix, arc_turn, use_sim_time') == 5 and "executable='sonar_filter'" in launch, '   y el prefijo llega a los cinco consumidores')
+    check(launch.count('sonar_prefix, use_sim_time') + launch.count('sonar_prefix, arc_turn, start_boost, use_sim_time') == 5 and "executable='sonar_filter'" in launch, '   y el prefijo llega a los cinco consumidores')
 
 
 def run_gate_hysteresis():
@@ -2953,6 +2953,181 @@ def run_global_mode():
           f'orden fija de 0,2 m/s hacia afuera: safety_gate frena al salir ({out:.2f} m afuera) y queda quieto (outside_fence)')
 
 
+def run_start_boost():
+    print('\n[26] impulso de arranque ROS (auto_start_boost:=true): de quieto a avanzar, 0,5 m/s por 0,8 s')
+    import yaml
+    from lawnbot_nav.fake_robot import FakeRobot
+    from lawnbot_nav.perimeter import Perimeter
+    from lawnbot_nav.random_walk import RandomWalk
+    from lawnbot_nav.geofence_logic import signed_distance
+    from lawnbot_nav.random_walk_logic import BACKUP, FORWARD, TURN
+    from lawnbot_nav.safety_gate import SafetyGate
+    from lawnbot_nav.waypoint_follower import WaypointFollower
+    cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
+    load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
+    launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
+    check("DeclareLaunchArgument('auto_start_boost', default_value='false')" in launch
+          and "DeclareLaunchArgument('auto_start_boost_speed', default_value='0.5')" in launch
+          and "DeclareLaunchArgument('auto_start_boost_time', default_value='0.8')" in launch
+          and launch.count('start_boost, use_sim_time') == 3,
+          'nav.launch.py: auto_start_boost (false), _speed 0,5 y _time 0,8 llegan al seguidor, random_walk y perimeter')
+    check(not make(RandomWalk, **load('random_walk.yaml', 'random_walk')).boost.p.enabled,
+          '   apagado por defecto')
+    boost = dict(auto_start_boost=True, auto_start_boost_speed=0.5, auto_start_boost_time=0.8)
+
+    # ── random_walk en lazo cerrado con safety_gate y fake_robot (campo, modo GPS) ──
+    field = load('sim_field.yaml', 'fake_robot')
+    robot_node = make(FakeRobot, **dict(field, x=15.0, y=15.0, yaw=0.0))
+    rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), seed=4, **boost))
+    gate = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
+    fake_tick, sensors_tick, rw_tick, gate_tick = robot_node.timer(0.02), robot_node.timer(0.2), rw.timer(0.05), gate.timer(0.05)
+    st = {'sent': {}, 'next_s': 0.0, 'next_c': R.MONO['t'], 'mode_t': -1, 'log': [], 'rwlog': [], 'gap': 99.0}
+    boost_fence = [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
+    rw.subs['geofence/polygon'](_polygon(boost_fence))
+
+    def new(pub, key):
+        out = pub.sent[st['sent'].get(key, 0):]
+        st['sent'][key] = len(pub.sent)
+        return out
+
+    def step():
+        R.advance(0.02)
+        t = R.MONO['t']
+        if int(t) != st['mode_t']:
+            st['mode_t'] = int(t)
+            for n in (rw, gate):
+                n.subs['nav/active_mode'](R.String('auto_random'))
+            rw.subs['geofence/status'](R.String('OK'))
+        fake_tick()
+        if t >= st['next_s']:
+            st['next_s'] = t + 0.2
+            sensors_tick()
+            for name, pub in list(robot_node.sonar_pubs.items()) + list(robot_node.bumper_pubs.items()):
+                topic = f'sonar/{name}' if name in robot_node.sonar_pubs else name
+                for m in new(pub, topic):
+                    for n in (rw, gate):
+                        if topic in n.subs:
+                            n.subs[topic](m)
+            if 'geofence/distance_to_edge' in rw.subs:
+                r = robot_node.robot
+                rw.subs['geofence/distance_to_edge'](R.Float32(signed_distance((r.x, r.y), boost_fence)))
+        if t >= st['next_c']:
+            st['next_c'] += 0.05
+            rw_tick()
+            for m in new(rw.pubs['cmd_vel_random'], 'rw'):
+                st['rwlog'].append((t, rw.core.state, m.linear.x))
+                gate.subs['cmd_vel_mux'](m)
+            n0 = len(gate.pubs['cmd_vel'].sent)
+            gate_tick()
+            for m in gate.pubs['cmd_vel'].sent[n0:]:
+                robot_node.subs['cmd_vel'](m)
+                st['log'].append((t, rw.core.state, m.linear.x))
+        r = robot_node.robot
+        st['gap'] = min(st['gap'], robot_node.world.distance((r.x, r.y)))
+
+    for _ in range(int(120.0 / 0.02)):
+        step()
+    log = st['rwlog']                                      # lo que pide random_walk (el gate ademas rampea al arrancar)
+    runs, cur = [], None                                   # tramos seguidos con 0,5 m/s
+    for t, state, v in log:
+        if abs(v - 0.5) < 1e-9:
+            cur = [t, t] if cur is None else [cur[0], t]
+        elif cur is not None:
+            runs.append(cur)
+            cur = None
+    boosted_states = {state for t, state, v in log if abs(v - 0.5) < 1e-9}
+    turns = sum(1 for (a, sa, _), (b, sb, _) in zip(log, log[1:]) if sa == TURN and sb == FORWARD)
+    check(len(runs) == turns + 1 and turns >= 2 and all(0.7 <= b - a + 0.05 <= 0.85 for a, b in runs),
+          f'random_walk: {len(runs)} impulsos de {min(b - a + 0.05 for a, b in runs):.2f}-{max(b - a + 0.05 for a, b in runs):.2f} s '
+          f'(al activarse y despues de cada giro: {turns} giros)')
+    check(boosted_states == {FORWARD}, '   solo avanzando (FORWARD): nunca retrocediendo ni girando')
+    after = [v for t, s_, v in log if s_ == FORWARD and all(not (a <= t <= b + 1e-9) for a, b in runs)]
+    check(after and all(v <= 0.2 + 1e-9 for v in after), '   fuera del impulso la velocidad normal (0,2)')
+    check(any(s_ == BACKUP for _, s_, _ in log), '   (hubo retrocesos y giros en el recorrido)')
+    gate_out = [v for _, _, v in st['log']]
+    check(any(abs(v - 0.5) < 1e-9 for v in gate_out), '   y el impulso pasa por safety_gate (max_linear 0,5)')
+    check(st['gap'] > 0.03 and max(gate_out) <= 0.5 + 1e-9,
+          f'   nunca toca una pared ni un obstaculo (minimo {st["gap"]:.2f} m) y nunca pasa de 0,5')
+
+    # el tope del modo prueba sigue mandando en los automaticos
+    gate.subs['nav/global_mode'](R.String('test'))
+    st['log'] = []
+    rw.subs['nav/active_mode'](R.String('stop'))
+    for _ in range(int(2.0 / 0.02)):
+        step()
+    for _ in range(int(20.0 / 0.02)):
+        step()
+    check(max(v for _, _, v in st['log']) <= 0.2 + 1e-9, 'en MODO PRUEBA safety_gate limita el impulso a 0,2 (test_max_linear)')
+
+    # ── perimeter: impulso solo en la busqueda derecha, nunca en contactos ni siguiendo la pared ──
+    pm = make(Perimeter, **dict(load('perimeter.yaml', 'perimeter'), **boost))
+    pm_tick = pm.timer(0.05)
+    R.set_pose('odom', 'base_footprint', 0.0, 0.0)
+    pm_log = []
+    contact = {'side': False}
+
+    def pm_run(seconds):
+        for _ in range(int(round(seconds / 0.05))):
+            R.advance(0.05)
+            R.set_pose('odom', 'base_footprint', 0.0, 0.0)
+            pm.subs['nav/active_mode'](R.String('auto_perimeter'))
+            for s_ in ('left', 'center', 'right'):
+                key = f'sonar/{s_}'
+                if key in pm.subs:
+                    pm.subs[key](R.Range(1.5))
+            for b in ('bumper/B1_front_left', 'bumper/B2_front_right', 'bumper/B3_left', 'bumper/B4_right', 'bumper/B5_back'):
+                if b in pm.subs:
+                    pm.subs[b](R.Bool(contact['side'] and b == 'bumper/B4_right'))
+            n0 = len(pm.pubs['cmd_vel_perimeter'].sent)
+            pm_tick()
+            for m in pm.pubs['cmd_vel_perimeter'].sent[n0:]:
+                pm_log.append((pm.core.state, m.linear.x))
+
+    pm_run(2.0)
+    first = [v for st_, v in pm_log if v > 0]
+    check(first and first[0] == 0.5 and pm_log[-1][1] == 0.15,
+          'perimeter: al activarse busca derecho con impulso (0,5) y despues 0,15')
+    n0 = len(pm_log)
+    contact['side'] = True
+    pm_run(0.3)
+    contact['side'] = False
+    pm_run(3.0)
+    states = {st_ for st_, v in pm_log[n0:]}
+    check('CONTACT_BACK' in states and 'FOLLOW' in states and max(v for _, v in pm_log[n0:]) <= 0.15 + 1e-9,
+          '   contacto -> retroceso -> giro -> FOLLOW: ninguna orden con impulso (no golpea la pared)')
+
+    # ── seguidor: impulso al empezar a avanzar despues del giro en el lugar ──
+    f = make(WaypointFollower, **dict(load('waypoint_follower_map.yaml', 'waypoint_follower'), **boost))
+    robot = make(FakeRobot, frame_id='map', cmd_topic='cmd_vel_waypoint', x=0.0, y=0.0, yaw=0.0, tau=0.1)
+    ftick = robot.timer(0.02)
+    f.subs['geofence/status'](R.String('OK'))
+    f.subs['follower/path'](R.Path('map', [(0.0, 0.0), (0.0, 4.0)]))     # a la izquierda: primero gira en el lugar
+    flog = []
+    for i in range(int(12.0 / 0.02)):
+        R.advance(0.02)
+        if i % 50 == 0:
+            f.subs['nav/active_mode'](R.String('auto_parallel'))
+        ftick()
+        robot.publish_odom()
+        f.subs['odometry/global'](robot.pubs['odometry/global'].last)
+        f.subs['geofence/inside'](R.Bool(True))
+        n0 = len(f.pubs['cmd_vel_waypoint'].sent)
+        if f.res.running and i % 2 == 0:
+            f.timer(0.05)()
+        for m in f.pubs['cmd_vel_waypoint'].sent[n0:]:
+            flog.append((f.core.info.get('phase'), m.linear.x, R.MONO['t']))
+            robot.subs['cmd_vel_waypoint'](m)
+    phases = [ph for ph, v, _ in flog]
+    first_drive = phases.index('drive') if 'drive' in phases else None
+    boosted = [(ph, t) for ph, v, t in flog if abs(v - 0.5) < 1e-9]
+    span = boosted[-1][1] - boosted[0][1] if boosted else 0.0
+    check(first_drive is not None and 'rotate' in phases[:first_drive] and flog[first_drive][1] == 0.5,
+          'seguidor: gira en el lugar y al empezar a avanzar pide 0,5')
+    after = [v for ph, v, t in flog if ph == 'drive' and boosted and t > boosted[-1][1]]
+    check({ph for ph, _ in boosted} == {'drive'} and 0.7 <= span <= 0.8 + 1e-6 and after and max(after) <= 0.2 + 1e-9,
+          f'   impulso durante {span:.2f} s (medido con el reloj), solo en la fase drive; despues max_linear 0,2')
+
+
 if __name__ == '__main__':
     run_geofence_datum()
     run_geofence_navsat()
@@ -2981,4 +3156,5 @@ if __name__ == '__main__':
     run_follower_map()
     run_arc_turn()
     run_global_mode()
+    run_start_boost()
     print(f"\n{CHECKS['ok']} comprobaciones OK")

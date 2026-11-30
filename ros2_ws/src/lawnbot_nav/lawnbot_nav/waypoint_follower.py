@@ -34,6 +34,7 @@ from lawnbot_nav.auto_start import (BLOCKED, START, TIMEOUT, AutoStart,
                                     AutoStartInputs)
 from lawnbot_nav.global_mode import FENCE_FRAME, POSE_TOPIC, TEST, parse_global_mode
 from lawnbot_nav.odom_pose import FencePose, OdomPose
+from lawnbot_nav.start_boost import StartBoost, declare_boost_params
 from lawnbot_nav.pure_pursuit import (ERROR, IDLE, RUNNING, FollowerParams,
                                       WaypointFollowerCore)
 from lawnbot_nav.tf_utils import lookup_pose
@@ -148,6 +149,7 @@ class WaypointFollower(Node):
         self.zeros_pending = 0   # ceros a publicar tras dejar RUNNING
 
         self.retry_alert = False             # aviso no_progress_retry vigente
+        self.boost = StartBoost(declare_boost_params(self))   # impulso de arranque (apagado por defecto)
 
         # Pose: Odometry (pose_topic) o TF. Junto con /geofence/inside y el timer, solo con el modo en allowed_modes
         pose_topic = gp('pose_topic').value
@@ -348,6 +350,10 @@ class WaypointFollower(Node):
                 v, w = self.core.pose_unavailable(now)
             else:
                 v, w = self.core.update(pose, now)
+            # Impulso de arranque solo en la fase de avance ('drive'), no en giros ni reintentos
+            v, w = self.boost.apply(v, w, now, self.core.info.get('phase') == 'drive')
+        else:
+            self.boost.arm(now)                  # sin navegar = parado: el proximo avance lleva impulso
         self.handle_recovery_events(now)
 
         if self.core.state == RUNNING:

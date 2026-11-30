@@ -23,10 +23,11 @@ from tf2_ros import Buffer
 from lawnbot_nav.active_resources import ActiveResources, Sub
 from lawnbot_nav.geofence_logic import polygon_centroid
 from lawnbot_nav.node_utils import spin_with_cleanup
-from lawnbot_nav.random_walk_logic import (RandomWalkCore, RandomWalkInputs,
+from lawnbot_nav.random_walk_logic import (FORWARD, RandomWalkCore, RandomWalkInputs,
                                            RandomWalkParams)
 from lawnbot_nav.sensor_cache import (BUMPER_BACK, BUMPER_FRONT, SONARS,
                                       SensorCache)
+from lawnbot_nav.start_boost import StartBoost, declare_boost_params
 from lawnbot_nav.global_mode import FENCE_FRAME, TEST, fence_frame
 from lawnbot_nav.tf_utils import lookup_pose
 
@@ -64,6 +65,7 @@ class RandomWalk(Node):
         gp = self.get_parameter
         params = RandomWalkParams(**{n: gp(n).value for n in names})
         seed = gp('seed').value
+        self.boost = StartBoost(declare_boost_params(self))   # impulso de arranque (apagado por defecto)
         self.core = RandomWalkCore(params, None if seed < 0 else seed)
         self.sensor_timeout = gp('sensor_timeout').value
         self.sonars = [s for s in SONARS if gp(f'sonar_{s}_enabled').value]
@@ -172,6 +174,7 @@ class RandomWalk(Node):
             return                               # recien suscripto: esperando el primer dato de cada sensor
         if active and not self.was_active:
             self.core.reset(now)
+            self.boost.arm(now)                  # arranca desde quieto
             self.get_logger().info('activado')
         if not active and self.was_active:
             self.zeros_pending = 3
@@ -181,6 +184,7 @@ class RandomWalk(Node):
 
         if active:
             v, w = self.core.update(self.build_inputs(now), now)
+            v, w = self.boost.apply(v, w, now, self.core.state == FORWARD)
             cmd = Twist()
             cmd.linear.x = float(v)
             cmd.angular.z = float(w)

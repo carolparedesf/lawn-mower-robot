@@ -210,6 +210,18 @@ así queda en 0 y el robot pivotea sobre ella (radio 0,18 m). Los ángulos girad
 ros2 launch lawnbot_nav nav.launch.py arc_turn:=true
 ```
 
+**Impulso de arranque (`auto_start_boost:=true`, apagado por defecto; `start_boost.py`).** En los submodos automáticos, al pasar
+de quieto (orden lineal ≤ 0,01 durante 0,3 s: parado, girando en el lugar o retrocediendo) a avanzar, se pide
+`auto_start_boost_speed` (0,5 m/s) durante `auto_start_boost_time` (0,8 s) y después la velocidad normal (`auto_linear_speed`).
+Solo en las fases de crucero: seguidor en `drive`, `random_walk` en `FORWARD` y `perimeter` en `SEARCH_FORWARD` (en `FOLLOW`
+no: tras cada contacto curva hacia la pared y a 0,5 m/s la golpearía). La angular no cambia y todo pasa por `safety_gate`
+(sonares, bumpers, cerco, `max_linear` 0,5, su rampa al arrancar y, en MODO PRUEBA, `test_max_linear` 0,2: ahí el impulso
+queda en 0,2 salvo que se suba ese tope). El firmware tiene además su propio impulso por rueda (`firmware/MOW_TASKS.md`).
+
+```bash
+ros2 launch lawnbot_nav nav.launch.py auto_start_boost:=true auto_linear_speed:=0.3
+```
+
 **Velocidad lineal de los modos automáticos** (argumentos de `nav.launch.py`, pisan las YAML):
 - `auto_linear_speed` (0,2 m/s): `max_linear` del seguidor (`auto_parallel`), `linear` de `random_walk` y `est_linear` (la estimación de
   tiempo) de `coverage_parallel`.

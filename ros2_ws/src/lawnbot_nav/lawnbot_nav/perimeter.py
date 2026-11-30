@@ -22,8 +22,9 @@ from tf2_ros import Buffer
 from lawnbot_nav.active_resources import ActiveResources, Sub
 from lawnbot_nav.geofence_logic import polygon_centroid
 from lawnbot_nav.node_utils import spin_with_cleanup
-from lawnbot_nav.perimeter_logic import (PerimeterCore, PerimeterInputs,
+from lawnbot_nav.perimeter_logic import (SEARCH_FORWARD, PerimeterCore, PerimeterInputs,
                                          PerimeterParams)
+from lawnbot_nav.start_boost import StartBoost, declare_boost_params
 from lawnbot_nav.robot_geometry import CORNER_SONAR_ANGLE_DEG
 from lawnbot_nav.sensor_cache import (BUMPER_BACK, BUMPER_FRONT, SONARS,
                                       SensorCache)
@@ -68,6 +69,7 @@ class Perimeter(Node):
         if params.side not in ('left', 'right'):
             raise ValueError("side debe ser 'left' o 'right'")
         seed = gp('seed').value
+        self.boost = StartBoost(declare_boost_params(self))   # impulso de arranque (apagado por defecto)
         self.core = PerimeterCore(params, None if seed < 0 else seed)
         if params.use_side_sonar and not self.core.sonar_enabled:
             self.get_logger().warn(
@@ -181,6 +183,7 @@ class Perimeter(Node):
             return                               # recien suscripto: esperando el primer dato de cada sensor y la pose
         if active and not self.was_active:
             self.core.reset(now)
+            self.boost.arm(now)                  # arranca desde quieto
             self.tf_warned = False
             self.get_logger().info('activado')
         if not active and self.was_active:
@@ -191,6 +194,9 @@ class Perimeter(Node):
 
         if active:
             v, w = self.core.update(self.build_inputs(now), now)
+            # Solo buscando el borde derecho (SEARCH_FORWARD). En FOLLOW no: despues de cada giro por contacto curva hacia la
+            # pared, y a 0,5 m/s el chasis la golpearia entre dos lecturas del bumper (5 Hz). Nunca en contactos ni esquinas
+            v, w = self.boost.apply(v, w, now, self.core.state == SEARCH_FORWARD)
             cmd = Twist()
             cmd.linear.x = float(v)
             cmd.angular.z = float(w)

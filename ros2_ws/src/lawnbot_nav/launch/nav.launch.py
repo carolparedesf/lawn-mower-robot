@@ -28,6 +28,13 @@ def generate_launch_description():
     # para que ninguna rueda vaya hacia atras (v = max(arc_linear, |w| * wheel_separation / 2), wheel_separation de
     # robot_geometry.yaml); coverage_parallel reserva ese avance dentro del margen del cerco. Apagado por defecto.
     arc_turn = {'arc_turn': ParameterValue(LaunchConfiguration('arc_turn'), value_type=bool)}
+    # Impulso de arranque (start_boost.py, apagado por defecto): en los submodos automaticos, al pasar de quieto a avanzar
+    # se pide auto_start_boost_speed durante auto_start_boost_time y despues la velocidad normal (auto_linear_speed)
+    start_boost = {
+        'auto_start_boost': ParameterValue(LaunchConfiguration('auto_start_boost'), value_type=bool),
+        'auto_start_boost_speed': ParameterValue(LaunchConfiguration('auto_start_boost_speed'), value_type=float),
+        'auto_start_boost_time': ParameterValue(LaunchConfiguration('auto_start_boost_time'), value_type=float),
+    }
 
     geofence_args = {
         'conversion_mode': ParameterValue(LaunchConfiguration('geofence_conversion_mode'), value_type=str),
@@ -65,6 +72,9 @@ def generate_launch_description():
         DeclareLaunchArgument('auto_linear_speed', default_value='0.2'),
         DeclareLaunchArgument('perimeter_linear_speed', default_value='0.15'),
         DeclareLaunchArgument('arc_turn', default_value='false'),
+        DeclareLaunchArgument('auto_start_boost', default_value='false'),
+        DeclareLaunchArgument('auto_start_boost_speed', default_value='0.5'),
+        DeclareLaunchArgument('auto_start_boost_time', default_value='0.8'),
 
         Node(package='lawnbot_nav', executable='mode_manager', name='mode_manager',
              output='screen', parameters=[cfg('mode_manager.yaml'), use_sim_time]),
@@ -86,19 +96,19 @@ def generate_launch_description():
 
         Node(package='lawnbot_nav', executable='waypoint_follower', name='waypoint_follower',
              output='screen', parameters=[cfg('waypoint_follower_map.yaml'), cfg('robot_geometry.yaml'),
-                                          {'max_linear': auto_speed}, arc_turn, use_sim_time],
+                                          {'max_linear': auto_speed}, arc_turn, start_boost, use_sim_time],
              condition=IfCondition(LaunchConfiguration('use_waypoint_follower'))),
 
         Node(package='lawnbot_nav', executable='random_walk', name='random_walk',
              output='screen', parameters=[cfg('random_walk.yaml'), cfg('robot_geometry.yaml'), {'linear': auto_speed},
-                                          sonar_prefix, arc_turn, use_sim_time]),
+                                          sonar_prefix, arc_turn, start_boost, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='imu_watchdog', name='imu_watchdog',
              output='screen', parameters=[cfg('imu_watchdog.yaml'), use_sim_time]),
 
         Node(package='lawnbot_nav', executable='perimeter', name='perimeter',
              output='screen', parameters=[cfg('perimeter.yaml'), cfg('robot_geometry.yaml'), perimeter_speed,
-                                          sonar_prefix, arc_turn, use_sim_time]),
+                                          sonar_prefix, arc_turn, start_boost, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='coverage_map', name='coverage_map',
              output='screen', parameters=[cfg('coverage_map.yaml'), cfg('robot_geometry.yaml'), sonar_prefix, use_sim_time]),

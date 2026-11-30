@@ -141,5 +141,31 @@ class ArcTurnLaunchTests(unittest.TestCase):
             self.assertTrue(any(f.endswith('robot_geometry.yaml') for f in files), exe)   # wheel_separation
 
 
+@unittest.skipUnless(HAVE_LAUNCH, 'requiere ROS 2 (launch, launch_ros)')
+class StartBoostLaunchTests(unittest.TestCase):
+    """auto_start_boost (impulso de arranque ROS): apagado por defecto y llega a los tres algoritmos."""
+
+    def setUp(self):
+        try:
+            self.entities = load().entities
+        except Exception as e:
+            if type(e).__name__ == 'PackageNotFoundError':
+                self.skipTest('lawnbot_nav no esta instalado en el entorno ROS')
+            raise
+
+    def test_por_defecto(self):
+        args = {e.name: ''.join(t.text for t in e.default_value)
+                for e in self.entities if isinstance(e, DeclareLaunchArgument)}
+        self.assertEqual((args['auto_start_boost'], args['auto_start_boost_speed'], args['auto_start_boost_time']),
+                         ('false', '0.5', '0.8'))
+
+    def test_llega_a_los_algoritmos(self):
+        for exe in ('waypoint_follower', 'random_walk', 'perimeter'):
+            node = next(e for e in self.entities if isinstance(e, Node) and e.node_executable == exe)
+            keys = {''.join(t.text for t in k) for p in node._Node__parameters if isinstance(p, dict) for k in p}
+            for key in ('auto_start_boost', 'auto_start_boost_speed', 'auto_start_boost_time'):
+                self.assertIn(key, keys, exe)
+
+
 if __name__ == '__main__':
     unittest.main()
