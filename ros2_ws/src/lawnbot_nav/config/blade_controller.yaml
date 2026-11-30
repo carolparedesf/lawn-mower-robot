@@ -9,8 +9,8 @@ blade_controller:
     grass_topic: vision/grass_present
 
     # Tope del duty publicado por motor [0..1]. CONSERVADOR: subirlo solo con la tension del motor y del pack.
-    max_duty_cutter: 0.9
-    max_duty_trimmer: 0.9
+    max_duty_cutter: 1
+    max_duty_trimmer: 1
     # Si se conocen las tensiones, el tope se limita ademas a tension_nominal_del_motor / tension_del_pack.
     # PENDIENTE DE MEDIR (0 = desconocida, no limita):
     pack_voltage: 0.0
