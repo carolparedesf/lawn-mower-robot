@@ -23,6 +23,7 @@
 
 #include "Motor.h"
 #include "DiffDrive.h"
+#include "WheelPwm.h"
 #include "encoder.h"
 #include "SonarManager.h"
 #include "BumperManager.h"
@@ -76,9 +77,11 @@ static_assert(ODOM_PUB_HZ >= 1 && ODOM_PUB_HZ <= CONTROL_HZ,
 #define BUZZER_PIN 2
 
 // ── Motores (mismos pines, canales y ganancias que main.cpp) ────────────────
-const float PID_I_TERM_MAX_PWM = 80.0f;
-Motor motor_der(18, 19, 0, 1, 70, 230, 1.4f, 15.0f, 0.5f, 0.02f, PID_I_TERM_MAX_PWM);
-Motor motor_izq(26, 27, 2, 3, 70, 230, 2.4f, 15.0f, 0.5f, 0.02f, PID_I_TERM_MAX_PWM);
+// Tope de PWM: lib/pid/WheelPwm.h (WHEEL_PWM_MAX 255, minimo 70, salida del PID 185, termino integral 185).
+// Antes: PWM final 230 (salida del PID 160 + minimo 70) y termino integral 80: en el pasto el robot no se movia.
+Motor motor_der(18, 19, 0, 1, WHEEL_PWM_MIN, WHEEL_PWM_MAX, 1.4f, 15.0f, 0.5f, 0.02f, WHEEL_PID_I_TERM_MAX);
+Motor motor_izq(26, 27, 2, 3, WHEEL_PWM_MIN, WHEEL_PWM_MAX, 2.4f, 15.0f, 0.5f, 0.02f, WHEEL_PID_I_TERM_MAX);
+static_assert(WHEEL_PWM_MAX <= (1 << MOTOR_PWM_RES) - 1, "WHEEL_PWM_MAX supera la resolucion del PWM");
 
 // ── Encoders ────────────────────────────────────────────────────────────────
 Encoder enc_der(25, 13, 815, false);
@@ -641,6 +644,7 @@ void setup()
 {
     Serial.begin(921600);
 
+    robot.setPwmLimit(WHEEL_PID_OUT_MAX);   // salida del PID hasta 185: con el minimo (70) llega a 255
     robot.begin();   // motores en PWM 0 y limite de salida del PID
     pinMode(BUZZER_PIN, OUTPUT);
     digitalWrite(BUZZER_PIN, LOW);

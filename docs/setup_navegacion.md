@@ -192,7 +192,7 @@ como el mínimo de 0,8 rad/s de la app.
 | app (manual, `bridge/move_mapping.py`) | hasta 0,5 | hasta 1,5 (mínimo 0,8 en la app) |
 | `twist_mux` | sin límite | sin límite |
 | `safety_gate` | `max_linear` 0,5; frena por sonares/bumpers/cerco/IMU | `max_angular` 1,5 (solo reduce) |
-| firmware (ESP32) | sin límite de `/cmd_vel` (watchdog 0,5 s) | sin límite: el techo es el PWM del PID (tope 160 de 255, mínimo 70; rueda de 0,0925 m, trocha 0,355 m) |
+| firmware (ESP32) | sin límite de `/cmd_vel` (watchdog 0,5 s) | sin límite: el techo es el PWM (`firmware/lib/pid/WheelPwm.h`: tope **255**, mínimo 70, salida del PID 185, término integral 185; antes 230 = 160 + 70 con integral 80; rueda de 0,0925 m, trocha 0,355 m) |
 
 **Giro en arco para el pasto (`arc_turn:=true` en `nav.launch.py`, apagado por defecto).** En el pasto el robot no gira en el lugar. Con
 `arc_turn` el seguidor, `random_walk` y `perimeter` giran avanzando, con la **misma** velocidad angular, a

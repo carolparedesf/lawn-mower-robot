@@ -20,7 +20,7 @@ waypoint_follower:
     goal_tolerance: 0.2         # m
     max_linear: 0.2             # m/s
     # Giro: en el suelo 0,6 rad/s no alcanzaba para girar en el lugar (prueba del 29/11). safety_gate deja
-    # pasar hasta 1,5 rad/s y twist_mux no limita; el techo real es el PWM del firmware (tope 160/255)
+    # pasar hasta 1,5 rad/s y twist_mux no limita; el techo real es el PWM del firmware (tope 255, firmware/lib/pid/WheelPwm.h)
     max_angular: 1.0            # rad/s
     # Pisos para la zona muerta del PWM (0 = sin piso). El de giro es como el minimo de la app (0,8 rad/s)
     min_linear: 0.05            # m/s al avanzar

@@ -6,6 +6,8 @@
 #include "encoder.h"
 
 #define DIFFDRIVE_FILT_N    4
+// Limite por defecto de la salida del PID (antes de sumar el PWM minimo). main_tasks.cpp lo cambia con setPwmLimit()
+// (WheelPwm.h); main.cpp (env mow) sigue con este valor.
 #define DIFFDRIVE_PWM_LIMIT 160
 // Referencia de rueda por debajo de este valor (rad/s) se considera "orden 0"
 #define DIFFDRIVE_REF_ZERO_RADS 0.02f
@@ -35,6 +37,9 @@ public:
               const DiffDriveConfig& cfg);
 
     void begin();
+    // Limite de la salida del PID de cada rueda (y del anti-windup). Se puede llamar antes o despues de begin().
+    void setPwmLimit(int limit);
+    int  pwmLimit() const { return pwm_limit_; }
     void setCmdVel(float linear_x, float angular_z);
     void stop();
     // drive_enabled = false (agente caido, e-stop, bateria baja...): PWM 0 e
@@ -61,6 +66,7 @@ private:
     float wl_filt_;
     int   pwm_r_;
     int   pwm_l_;
+    int   pwm_limit_;
 
     float buf_r_[DIFFDRIVE_FILT_N];
     float buf_l_[DIFFDRIVE_FILT_N];

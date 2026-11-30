@@ -14,6 +14,22 @@ con portMUX). Logica pura en `lib/task_logic`, testeada en la PC:
 
     g++ -std=c++17 -Wall -Wextra -I lib/task_logic test/host/test_task_logic.cpp -o /tmp/t && /tmp/t
 
+El PID de las ruedas con el tope de PWM (`lib/pid/WheelPwm.h`: PWM 255, minimo 70, salida del PID 185, termino
+integral 185), con una rueda simulada con carga de pasto y un stub de `Arduino.h`:
+
+    g++ -std=c++17 -Wall -Wextra -I test/host/arduino_stub -I lib/pid test/host/test_pid.cpp lib/pid/pid.cpp -o /tmp/tp && /tmp/tp
+
+## Tope de PWM de las ruedas (`lib/pid/WheelPwm.h`)
+
+- `WHEEL_PWM_MAX` (255): PWM maximo que llega al driver (8 bits). Unica constante a cambiar para bajar el tope.
+- `WHEEL_PWM_MIN` (70): se suma a la salida del PID con orden distinta de 0 (zona muerta).
+- `WHEEL_PID_OUT_MAX` = 255 - 70 = 185: limite de la salida del PID y umbral del anti-windup (`DiffDrive::setPwmLimit`).
+- `WHEEL_PID_I_TERM_MAX` = 185: tope del termino integral. Con 80 (antes) la rueda cargada no pasaba de ~150 de PWM y en
+  el pasto no giraba. El anti-windup integra solo hasta tocar el limite de salida.
+- No hay limite de velocidad de rueda por software: `/cmd_vel` entra sin recorte; el techo es el PWM.
+- Protecciones sin cambios: e-stop, levantado, timeout de `/cmd_vel` (500 ms) y bateria baja ponen PWM 0 e integral 0.
+- `main.cpp` (env `mow`, respaldo) sigue con salida 160 / PWM 230 / integral 80.
+
 ## Cargar
 
     pio run -e mow_tasks -t upload     # tareas

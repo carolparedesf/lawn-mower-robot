@@ -50,11 +50,23 @@ float PID::compute(float reference, float measured, float dt)
 	// Integral candidata, limitada para que su termino no pase de integralMaxPwm_
 	float integral_new = constrain(integral_ + error * dt, -integralMax_, integralMax_);
 
-	// Anti-windup (integracion condicional): si la salida ya esta saturada y el
-	// error empuja mas hacia la saturacion, no acumular.
+	// Anti-windup (integracion condicional): si con la integral candidata la salida
+	// pasa el limite y el error empuja hacia esa saturacion, se integra SOLO hasta
+	// que la salida toque el limite (antes se descartaba el paso entero y la salida
+	// quedaba un escalon por debajo del tope: 184 de 185 -> PWM 253 de 255).
+	// Nunca se integra mas alla ni se descarga la integral por esto.
 	float out_unsat = p + ki_ * integral_new + d;
 	bool pushing_sat = (fabsf(out_unsat) > outLimit_) && (out_unsat * error > 0.0f);
-	if (!pushing_sat) integral_ = integral_new;
+	if (!pushing_sat) {
+		integral_ = integral_new;
+	} else if (ki_ > 0.0f) {
+		float edge = (copysignf(outLimit_, out_unsat) - p - d) / ki_;   // integral con salida = +-limite
+		if (error > 0.0f)
+			integral_ = fmaxf(integral_, fminf(integral_new, edge));
+		else
+			integral_ = fminf(integral_, fmaxf(integral_new, edge));
+		integral_ = constrain(integral_, -integralMax_, integralMax_);
+	}
 
 	float out = p + ki_ * integral_ + d;
 	return constrain(out, -outLimit_, outLimit_);

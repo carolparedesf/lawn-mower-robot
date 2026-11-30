@@ -7,7 +7,7 @@ DiffDrive::DiffDrive(Motor& right, Motor& left,
       enc_right_(enc_right), enc_left_(enc_left),
       cfg_(cfg), cmd_v_(0), cmd_w_(0),
       wr_filt_(0), wl_filt_(0),
-      pwm_r_(0), pwm_l_(0), buf_idx_(0), last_update_us_(0)
+      pwm_r_(0), pwm_l_(0), pwm_limit_(DIFFDRIVE_PWM_LIMIT), buf_idx_(0), last_update_us_(0)
 {
     odom_ = {0, 0, 0, 0, 0};
     memset(buf_r_, 0, sizeof(buf_r_));
@@ -19,8 +19,14 @@ void DiffDrive::begin()
     right_.begin();
     left_.begin();
     // El PID satura en el mismo limite que se aplica a la salida (anti-windup)
-    right_.setOutputLimit(DIFFDRIVE_PWM_LIMIT);
-    left_.setOutputLimit(DIFFDRIVE_PWM_LIMIT);
+    setPwmLimit(pwm_limit_);
+}
+
+void DiffDrive::setPwmLimit(int limit)
+{
+    pwm_limit_ = limit;
+    right_.setOutputLimit((float)limit);
+    left_.setOutputLimit((float)limit);
 }
 
 void DiffDrive::setCmdVel(float linear_x, float angular_z)
@@ -96,7 +102,7 @@ void DiffDrive::update(bool drive_enabled)
 int DiffDrive::runWheel(Motor& m, float ref, float meas, float dt)
 {
     float u = m.compute(ref, meas, dt);
-    u = constrain(u, -DIFFDRIVE_PWM_LIMIT, DIFFDRIVE_PWM_LIMIT);
+    u = constrain(u, (float)-pwm_limit_, (float)pwm_limit_);
     int pwm = m.applyDeadzone(u);
     m.setPWM(pwm);
     return pwm;
