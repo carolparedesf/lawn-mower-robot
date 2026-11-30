@@ -645,6 +645,9 @@ void setup()
     Serial.begin(921600);
 
     robot.setPwmLimit(WHEEL_PID_OUT_MAX);   // salida del PID hasta 185: con el minimo (70) llega a 255
+    // Arranque con impulso por rueda (constantes en lib/pid/WheelPwm.h; WHEEL_KICK_ENABLED = false lo apaga)
+    robot.setKick(WheelKickConfig{WHEEL_KICK_ENABLED, WHEEL_KICK_STUCK_RADS, WHEEL_KICK_STUCK_MS, WHEEL_KICK_MS,
+                                  WHEEL_KICK_MOVING_RADS, WHEEL_KICK_RETRY_WAIT_MS, WHEEL_KICK_I_PRELOAD_PWM});
     robot.begin();   // motores en PWM 0 y limite de salida del PID
     pinMode(BUZZER_PIN, OUTPUT);
     digitalWrite(BUZZER_PIN, LOW);

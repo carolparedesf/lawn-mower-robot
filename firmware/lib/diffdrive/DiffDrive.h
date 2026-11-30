@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "Motor.h"
 #include "encoder.h"
+#include "WheelKick.h"
 
 #define DIFFDRIVE_FILT_N    4
 // Limite por defecto de la salida del PID (antes de sumar el PWM minimo). main_tasks.cpp lo cambia con setPwmLimit()
@@ -40,6 +41,10 @@ public:
     // Limite de la salida del PID de cada rueda (y del anti-windup). Se puede llamar antes o despues de begin().
     void setPwmLimit(int limit);
     int  pwmLimit() const { return pwm_limit_; }
+    // Arranque con impulso por rueda (WheelKick.h). Apagado por defecto (main.cpp / env mow); main_tasks.cpp lo prende.
+    void setKick(const WheelKickConfig& cfg);
+    const WheelKick& rightKick() const { return kick_r_; }
+    const WheelKick& leftKick()  const { return kick_l_; }
     void setCmdVel(float linear_x, float angular_z);
     void stop();
     // drive_enabled = false (agente caido, e-stop, bateria baja...): PWM 0 e
@@ -67,6 +72,8 @@ private:
     int   pwm_r_;
     int   pwm_l_;
     int   pwm_limit_;
+    WheelKick kick_r_;
+    WheelKick kick_l_;
 
     float buf_r_[DIFFDRIVE_FILT_N];
     float buf_l_[DIFFDRIVE_FILT_N];
@@ -74,8 +81,8 @@ private:
     
     unsigned long last_update_us_;
 
-    int   runWheel(Motor& m, float ref, float meas, float dt);
-    int   idleWheel(Motor& m);
+    int   driveWheel(Motor& m, WheelKick& k, bool enabled, float ref, float meas, float dt, uint32_t now_ms);
+    int   idleWheel(Motor& m, WheelKick& k);
     float movingAvg(float* buf, float val);
     void  updateOdometry(float vr_ms, float vl_ms, float dt);
 };

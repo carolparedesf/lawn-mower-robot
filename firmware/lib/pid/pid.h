@@ -10,6 +10,8 @@ class PID
 		float compute(float reference, float measured, float dt);   // dt real [s]
 		int apply_deadzone(float out);
 		void reset();
+		// Fija el termino integral (Ki*integral) en `i_term_pwm` [PWM], acotado a su tope (arranque con impulso).
+		void preloadIntegralPwm(float i_term_pwm);
 		void updateConstants(float kp, float ki, float kd);
 		// Limite de la salida de compute(); se usa para detectar saturacion
 		void setOutputLimit(float limit);

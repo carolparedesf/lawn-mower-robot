@@ -7,7 +7,10 @@ DiffDrive::DiffDrive(Motor& right, Motor& left,
       enc_right_(enc_right), enc_left_(enc_left),
       cfg_(cfg), cmd_v_(0), cmd_w_(0),
       wr_filt_(0), wl_filt_(0),
-      pwm_r_(0), pwm_l_(0), pwm_limit_(DIFFDRIVE_PWM_LIMIT), buf_idx_(0), last_update_us_(0)
+      pwm_r_(0), pwm_l_(0), pwm_limit_(DIFFDRIVE_PWM_LIMIT),
+      kick_r_(WheelKickConfig{false, 0.3f, 100, 300, 0.5f, 300, 0.0f}),
+      kick_l_(WheelKickConfig{false, 0.3f, 100, 300, 0.5f, 300, 0.0f}),
+      buf_idx_(0), last_update_us_(0)
 {
     odom_ = {0, 0, 0, 0, 0};
     memset(buf_r_, 0, sizeof(buf_r_));
@@ -29,6 +32,12 @@ void DiffDrive::setPwmLimit(int limit)
     left_.setOutputLimit((float)limit);
 }
 
+void DiffDrive::setKick(const WheelKickConfig& cfg)
+{
+    kick_r_.setConfig(cfg);
+    kick_l_.setConfig(cfg);
+}
+
 void DiffDrive::setCmdVel(float linear_x, float angular_z)
 {
     cmd_v_ = linear_x;
@@ -43,6 +52,8 @@ void DiffDrive::stop()
     left_.stop();
     right_.resetPID();
     left_.resetPID();
+    kick_r_.reset();
+    kick_l_.reset();
     pwm_r_ = 0;
     pwm_l_ = 0;
 }
@@ -64,8 +75,8 @@ void DiffDrive::update(bool drive_enabled)
         enc_right_.getRadPerSec(1.0f);
         enc_left_.getRadPerSec(1.0f);
         if (!drive_enabled) {
-            pwm_r_ = idleWheel(right_);
-            pwm_l_ = idleWheel(left_);
+            pwm_r_ = idleWheel(right_, kick_r_);
+            pwm_l_ = idleWheel(left_, kick_l_);
         }
         return;
     }
@@ -85,13 +96,13 @@ void DiffDrive::update(bool drive_enabled)
     wr_filt_ = movingAvg(buf_r_, wr_raw);
     wl_filt_ = movingAvg(buf_l_, wl_raw);
 
-    // ── PID ─────────────────────────────────────────
-    // Orden 0 (o accionamiento deshabilitado): PWM 0 e integral 0. El PWM
-    // minimo (zona muerta) solo se aplica cuando la orden no es 0.
-    pwm_r_ = (drive_enabled && fabsf(wr_ref) >= DIFFDRIVE_REF_ZERO_RADS)
-                 ? runWheel(right_, wr_ref, wr_filt_, dt_real) : idleWheel(right_);
-    pwm_l_ = (drive_enabled && fabsf(wl_ref) >= DIFFDRIVE_REF_ZERO_RADS)
-                 ? runWheel(left_, wl_ref, wl_filt_, dt_real) : idleWheel(left_);
+    // ── PID (o impulso de arranque) por rueda ───────
+    // Orden 0 (o accionamiento deshabilitado: e-stop, levantado, timeout,
+    // bateria baja): PWM 0, integral 0 y sin impulso, en este mismo ciclo. El
+    // PWM minimo (zona muerta) solo se aplica cuando la orden no es 0.
+    const uint32_t now_ms = now_us / 1000u;
+    pwm_r_ = driveWheel(right_, kick_r_, drive_enabled, wr_ref, wr_filt_, dt_real, now_ms);
+    pwm_l_ = driveWheel(left_, kick_l_, drive_enabled, wl_ref, wl_filt_, dt_real, now_ms);
 
     // ── Odometría ────────────────────────────────────
     updateOdometry(wr_filt_ * cfg_.wheel_radius,
@@ -99,19 +110,20 @@ void DiffDrive::update(bool drive_enabled)
                    dt_real);
 }
 
-int DiffDrive::runWheel(Motor& m, float ref, float meas, float dt)
+int DiffDrive::driveWheel(Motor& m, WheelKick& k, bool enabled, float ref, float meas, float dt, uint32_t now_ms)
 {
-    float u = m.compute(ref, meas, dt);
-    u = constrain(u, (float)-pwm_limit_, (float)pwm_limit_);
-    int pwm = m.applyDeadzone(u);
-    m.setPWM(pwm);
+    int pwm = wheelStep(m.pid(), k, enabled, ref, meas, dt, now_ms,
+                        DIFFDRIVE_REF_ZERO_RADS, (float)pwm_limit_, m.pwmMax());
+    if (pwm == 0) m.stop();
+    else          m.setPWM(pwm);
     return pwm;
 }
 
-int DiffDrive::idleWheel(Motor& m)
+int DiffDrive::idleWheel(Motor& m, WheelKick& k)
 {
     m.stop();
     m.resetPID();
+    k.reset();
     return 0;
 }
 

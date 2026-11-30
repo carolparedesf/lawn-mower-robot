@@ -22,6 +22,8 @@ public:
     int   applyDeadzone(float u);
     float compute(float ref_rads, float meas_rads, float dt);
     void  updateGains(float kp, float ki, float kd);
+    PID&  pid() { return pid_; }   // para el paso de control con impulso (WheelKick.h)
+    int   pwmMax() const { return pwm_max_; }
 
 private:
     uint8_t pwm_a_;

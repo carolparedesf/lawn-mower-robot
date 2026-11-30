@@ -5,8 +5,10 @@
 // ~240 de PWM para llegar a la referencia: con el tope viejo (salida del PID 160 + minimo 70 = 230, termino integral 80) no
 // llega; con el nuevo (185 + 70 = 255, integral 185) si.
 #include "WheelPwm.h"
+#include "WheelKick.h"
 #include "pid.h"
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 
 static int g_fail = 0, g_count = 0;
@@ -154,6 +156,181 @@ static void test_reset_y_orden_cero() {
     CHECK(p.apply_deadzone(u) == 0);
 }
 
+// ── Arranque con impulso (WheelKick.h) ───────────────────────────────────────────────────────────────────────────────
+// Rueda con friccion ESTATICA: quieta, solo arranca con |pwm| >= breakaway; girando, la friccion es la de Wheel (40).
+struct StickyWheel {
+    Wheel wheel;
+    float breakaway = 240.0f;
+    bool  moving = false;
+    void step(int pwm, float dt) {
+        if (!moving && std::abs(pwm) < breakaway) { wheel.w = 0.0f; return; }
+        moving = true;
+        wheel.step(pwm, dt);
+        if (std::fabs(wheel.w) < 0.05f && std::abs(pwm) < breakaway) { moving = false; wheel.w = 0.0f; }
+    }
+};
+
+static WheelKickConfig kick_cfg(bool enabled = WHEEL_KICK_ENABLED) {
+    return WheelKickConfig{enabled, WHEEL_KICK_STUCK_RADS, WHEEL_KICK_STUCK_MS, WHEEL_KICK_MS,
+                           WHEEL_KICK_MOVING_RADS, WHEEL_KICK_RETRY_WAIT_MS, WHEEL_KICK_I_PRELOAD_PWM};
+}
+
+static const float REF_ZERO = 0.02f;
+static const uint32_t STEP_MS = 20;
+
+struct KickLog { int first_kick_ms = -1; int first_move_ms = -1; int kick_cycles = 0; int max_kick_run_ms = 0;
+                 int min_gap_ms = 1 << 30; int kicks = 0; int pwm_after_kick = 0; float w_end = 0.0f; };
+
+static KickLog run_kick(PID& pid, WheelKick& k, StickyWheel& sw, float ref, int ms, bool enabled = true) {
+    KickLog L;
+    int run = 0, last_end = -1;
+    bool prev_kick = false;
+    for (int t = 0; t < ms; t += (int)STEP_MS) {
+        int pwm = wheelStep(pid, k, enabled, ref, sw.wheel.w, DT, 1000u + (uint32_t)t, REF_ZERO,
+                            (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        bool kicking = std::abs(pwm) == WHEEL_PWM_MAX && k.state() == WheelKick::KICK;
+        if (kicking) {
+            if (!prev_kick) {
+                L.kicks++;
+                if (L.first_kick_ms < 0) L.first_kick_ms = t;
+                if (last_end >= 0) L.min_gap_ms = std::min(L.min_gap_ms, t - last_end);
+                run = 0;
+            }
+            run += (int)STEP_MS;
+            L.kick_cycles++;
+            L.max_kick_run_ms = std::max(L.max_kick_run_ms, run);
+        } else if (prev_kick) {
+            last_end = t;
+            if (L.pwm_after_kick == 0) L.pwm_after_kick = pwm;
+        }
+        prev_kick = kicking;
+        sw.step(pwm, DT);
+        if (sw.moving && L.first_move_ms < 0) L.first_move_ms = t;
+    }
+    L.w_end = sw.wheel.w;
+    return L;
+}
+
+static void test_kick_trabada_impulso_y_vuelta_al_pid() {
+    const float ref = 0.2f / 0.0925f;
+    // sin impulso: el PID tarda en juntar los 240 de PWM que hacen falta para arrancar
+    PID p0 = make_new(); WheelKick k0(kick_cfg(false)); StickyWheel s0; s0.wheel.load = 4.0f;
+    KickLog L0 = run_kick(p0, k0, s0, ref, 6000);
+    // con impulso
+    PID p1 = make_new(); WheelKick k1(kick_cfg()); StickyWheel s1; s1.wheel.load = 4.0f;
+    KickLog L1 = run_kick(p1, k1, s1, ref, 6000);
+    std::printf("  impulso: arranca a los %d ms (sin impulso: %d ms), impulso de %d ms, PWM al volver al PID %d, "
+                "w final %.2f (ref %.2f)\n", L1.first_move_ms, L0.first_move_ms, L1.max_kick_run_ms, L1.pwm_after_kick,
+                L1.w_end, ref);
+    CHECK(L0.kicks == 0);
+    CHECK(L0.first_move_ms < 0 || L0.first_move_ms > 2000);
+    CHECK(L1.first_kick_ms >= (int)WHEEL_KICK_STUCK_MS && L1.first_kick_ms <= (int)WHEEL_KICK_STUCK_MS + 2 * (int)STEP_MS);
+    CHECK(L1.first_move_ms >= 0 && L1.first_move_ms <= L1.first_kick_ms + (int)STEP_MS);
+    CHECK(L1.max_kick_run_ms <= (int)WHEEL_KICK_MS);                  // como mucho 300 ms (y nunca mas de 500)
+    CHECK(L1.kicks == 1);                                             // arranco: no hay otro impulso
+    // al volver, el PID arranca con el integral precargado (90), no cargado de mas
+    CHECK(L1.pwm_after_kick > 0 && L1.pwm_after_kick <= WHEEL_PWM_MIN + (int)WHEEL_KICK_I_PRELOAD_PWM + 5);
+    CHECK(std::fabs(L1.w_end - ref) < 0.05f * ref);                   // y sigue con el PID hasta la referencia
+}
+
+static void test_kick_no_se_destraba_reintenta_con_espera() {
+    PID p = make_new(); WheelKick k(kick_cfg()); StickyWheel s; s.breakaway = 1000.0f;   // imposible
+    KickLog L = run_kick(p, k, s, 2.0f, 3000);
+    std::printf("  rueda que no se destraba: %d impulsos en 3 s, cada uno de %d ms, separados al menos %d ms\n",
+                L.kicks, L.max_kick_run_ms, L.min_gap_ms);
+    CHECK(L.kicks >= 3 && L.kicks <= 5);
+    CHECK(L.max_kick_run_ms <= (int)WHEEL_KICK_MS);
+    CHECK(L.min_gap_ms >= (int)WHEEL_KICK_RETRY_WAIT_MS);              // no se repite sin parar
+    CHECK(L.kick_cycles * (int)STEP_MS < 3000 / 2);                   // menos de la mitad del tiempo a fondo
+}
+
+static void test_kick_referencia_cero_nunca() {
+    PID p = make_new(); WheelKick k(kick_cfg()); StickyWheel s;
+    for (float ref : {0.0f, 0.01f, -0.015f}) {                        // 0 y por debajo de DIFFDRIVE_REF_ZERO_RADS
+        for (int t = 0; t < 2000; t += (int)STEP_MS) {
+            int pwm = wheelStep(p, k, true, ref, 0.0f, DT, 5000u + (uint32_t)t, REF_ZERO, (float)WHEEL_PID_OUT_MAX,
+                                WHEEL_PWM_MAX);
+            CHECK(pwm == 0);
+            if (pwm != 0) break;
+        }
+    }
+    CHECK(k.kicks() == 0 && k.state() == WheelKick::TRACK);
+}
+
+static void test_kick_deshabilitado_corta_en_el_acto() {
+    // e-stop / levantado / timeout / bateria: enabled = false en el mismo ciclo -> 0
+    PID p = make_new(); WheelKick k(kick_cfg()); StickyWheel s; s.breakaway = 1000.0f;
+    uint32_t t = 0;
+    int pwm = 0;
+    for (; t < 1000 && k.state() != WheelKick::KICK; t += STEP_MS)
+        pwm = wheelStep(p, k, true, 2.0f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+    CHECK(k.state() == WheelKick::KICK && pwm == WHEEL_PWM_MAX);
+    pwm = wheelStep(p, k, false, 2.0f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+    CHECK(pwm == 0);                                                  // corte inmediato
+    CHECK(k.state() == WheelKick::TRACK);
+    // re-habilitado al ciclo siguiente: no retoma el impulso, vuelve a vigilar los 100 ms
+    t += STEP_MS;
+    pwm = wheelStep(p, k, true, 2.0f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+    CHECK(pwm != WHEEL_PWM_MAX && pwm < WHEEL_PWM_MAX);
+    CHECK(std::fabs(i_term(p, 2.0f)) < 2.0f);                         // y el integral quedo en ~0 (no cargado)
+}
+
+static void test_kick_giros_y_sentidos() {
+    // giro en el lugar: una rueda adelante y la otra atras; cada una con su impulso en su sentido
+    PID pr = make_new(), pl = make_new();
+    WheelKick kr(kick_cfg()), kl(kick_cfg());
+    int seen_r = 0, seen_l = 0;
+    for (uint32_t t = 0; t < 400; t += STEP_MS) {
+        int a = wheelStep(pr, kr, true, 1.9f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        int b = wheelStep(pl, kl, true, -1.9f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        if (a == WHEEL_PWM_MAX) seen_r++;
+        if (b == -WHEEL_PWM_MAX) seen_l++;
+        CHECK(a >= 0 && b <= 0);                                      // nunca en contra del sentido pedido
+    }
+    CHECK(seen_r > 0 && seen_l > 0);
+    // giro en arco: la rueda interior en ~0 (pivote) no recibe impulso; la exterior si
+    PID pi = make_new(), po = make_new();
+    WheelKick ki(kick_cfg()), ko(kick_cfg());
+    int inner_nonzero = 0, outer_kick = 0;
+    for (uint32_t t = 0; t < 400; t += STEP_MS) {
+        int in = wheelStep(pi, ki, true, 0.003f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        int out = wheelStep(po, ko, true, 3.7f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        inner_nonzero += in != 0;
+        outer_kick += out == WHEEL_PWM_MAX;
+    }
+    CHECK(inner_nonzero == 0 && outer_kick > 0);
+    // arco con piso (arc_linear) y giro suave: las dos ruedas hacia adelante, las dos pueden recibir impulso
+    WheelKick ka(kick_cfg());
+    PID pa = make_new();
+    int arc_kick = 0;
+    for (uint32_t t = 0; t < 400; t += STEP_MS)
+        arc_kick += wheelStep(pa, ka, true, 0.4f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX) == WHEEL_PWM_MAX;
+    CHECK(arc_kick > 0);
+}
+
+static void test_kick_sin_impulso_si_gira_o_esta_apagado() {
+    PID p = make_new(); WheelKick k(kick_cfg());
+    for (uint32_t t = 0; t < 1000; t += STEP_MS)                     // girando normalmente (piso)
+        CHECK(wheelStep(p, k, true, 2.0f, 1.5f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX) != WHEEL_PWM_MAX);
+    PID q = make_new(); WheelKick off(kick_cfg(false));
+    for (uint32_t t = 0; t < 1000; t += STEP_MS)                     // flag apagado: nunca
+        CHECK(wheelStep(q, off, true, 2.0f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX) != WHEEL_PWM_MAX);
+    CHECK(k.kicks() == 0 && off.kicks() == 0);
+    // cambio de sentido durante el impulso: se corta y se vuelve a vigilar en el sentido nuevo
+    PID r = make_new(); WheelKick kk(kick_cfg());
+    uint32_t t = 0;
+    for (; t < 1000 && kk.state() != WheelKick::KICK; t += STEP_MS)
+        wheelStep(r, kk, true, 2.0f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+    int pwm = wheelStep(r, kk, true, -2.0f, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+    CHECK(pwm <= 0 && kk.state() == WheelKick::TRACK);
+}
+
+static void test_kick_constantes() {
+    CHECK(WHEEL_KICK_ENABLED);
+    CHECK(WHEEL_KICK_STUCK_MS == 100 && WHEEL_KICK_MS == 300 && WHEEL_KICK_RETRY_WAIT_MS == 300);
+    CHECK(WHEEL_KICK_I_PRELOAD_PWM < WHEEL_PID_I_TERM_MAX);
+}
+
 int main() {
     test_constantes();
     test_zona_muerta_y_tope();
@@ -161,6 +338,13 @@ int main() {
     test_pasto_llega_a_la_referencia_solo_con_el_tope_nuevo();
     test_anti_windup();
     test_reset_y_orden_cero();
+    test_kick_constantes();
+    test_kick_trabada_impulso_y_vuelta_al_pid();
+    test_kick_no_se_destraba_reintenta_con_espera();
+    test_kick_referencia_cero_nunca();
+    test_kick_deshabilitado_corta_en_el_acto();
+    test_kick_giros_y_sentidos();
+    test_kick_sin_impulso_si_gira_o_esta_apagado();
     std::printf("%d/%d comprobaciones OK\n", g_count - g_fail, g_count);
     return g_fail ? 1 : 0;
 }

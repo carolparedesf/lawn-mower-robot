@@ -30,6 +30,20 @@ integral 185), con una rueda simulada con carga de pasto y un stub de `Arduino.h
 - Protecciones sin cambios: e-stop, levantado, timeout de `/cmd_vel` (500 ms) y bateria baja ponen PWM 0 e integral 0.
 - `main.cpp` (env `mow`, respaldo) sigue con salida 160 / PWM 230 / integral 80.
 
+## Arranque con impulso por rueda (`lib/pid/WheelKick.h`, constantes en `WheelPwm.h`)
+
+Arrancar cuesta mas que mantenerse andando (friccion estatica, pasto). Por rueda, en `DiffDrive` (solo env `mow_tasks`):
+
+- Referencia != 0 y |w| medida < `WHEEL_KICK_STUCK_RADS` (0,3 rad/s) durante `WHEEL_KICK_STUCK_MS` (100 ms): PWM
+  `WHEEL_PWM_MAX` en el sentido pedido durante `WHEEL_KICK_MS` (300 ms, maximo 500) o hasta que gira a
+  min(`WHEEL_KICK_MOVING_RADS` 0,5, |ref|) en ese sentido.
+- Al terminar: PID con el termino integral precargado en `WHEEL_KICK_I_PRELOAD_PWM` (90 de 185). Si sigue trabada espera
+  `WHEEL_KICK_RETRY_WAIT_MS` (300 ms, con el PID) antes de otro intento: nunca queda a fondo sin parar.
+- Giro en el lugar: cada rueda en su sentido. Giro en arco: la rueda interior (ref ~0) no recibe impulso.
+- Referencia 0 o accionamiento deshabilitado (e-stop, levantado, timeout de `/cmd_vel`, bateria baja): nunca hay impulso
+  y uno en curso se corta en el mismo ciclo (PWM 0, integral 0).
+- `WHEEL_KICK_ENABLED = false` lo apaga. Tests: `test/host/test_pid.cpp` (rueda simulada con friccion estatica).
+
 ## Cargar
 
     pio run -e mow_tasks -t upload     # tareas

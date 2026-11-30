@@ -88,6 +88,12 @@ void PID::reset()
 	has_prev_ = false;
 }
 
+// termino integral fijo (p. ej. al volver del arranque con impulso); la derivada arranca de cero
+void PID::preloadIntegralPwm(float i_term_pwm)
+{
+	integral_ = (ki_ > 0.0f) ? constrain(i_term_pwm / ki_, -integralMax_, integralMax_) : 0.0f;
+}
+
 // ajuste en tiempo real de ganancias
 void PID::updateConstants(float kp, float ki, float kd)
 {
