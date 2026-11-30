@@ -13,6 +13,12 @@ perimeter:
     linear: 0.15                   # m/s
     max_angular: 1.0               # rad/s
     min_turn: 0.9                  # giros en el lugar (contacto, esquina, busqueda) entre min_turn y max_angular
+    # Giro en arco (pasto, donde no gira en el lugar). nav.launch.py lo pisa con arc_turn:=true|false (por defecto false).
+    # Gira avanzando a v = max(arc_linear, |w| * wheel_separation / 2) con la misma w: ninguna rueda va hacia atras
+    # (con w = 0,9-1,0 rad/s y 0,355 m entre ruedas: 0,16-0,18 m/s, pivotea sobre la rueda interior)
+    arc_turn: false
+    arc_linear: 0.09            # m/s: piso de v en el giro en arco
+    arc_contact_back_distance: 0.20   # m: con arc_turn, retroceso minimo tras un contacto (con 0,10 la cola roza la pared al girar en arco)
 
     # ── Modo base: contacto con el bumper lateral ──
     seek_turn: 0.3                 # rad/s: curva hacia la pared mientras no hay contacto

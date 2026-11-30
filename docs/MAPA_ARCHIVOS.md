@@ -221,7 +221,7 @@ Cadena de las órdenes de movimiento: algoritmos y app → `twist_mux` (elige po
 **Utilidades compartidas**
 - `node_utils.py`: arranque y apagado comunes (al cerrar, los nodos mandan velocidad cero).
 - `tf_utils.py`: pedir la posición del robot.
-- `turn_limits.py`: la velocidad de giro en el lugar que comparten el seguidor, `random_walk` y `perimeter` (0,9 a 1,0 rad/s).
+- `turn_limits.py`: la velocidad de giro en el lugar que comparten el seguidor, `random_walk` y `perimeter` (0,9 a 1,0 rad/s), y el giro en arco (`arc_turn`) para el pasto.
 - `odom_pose.py`: la posición del robot desde `/odometry/global` (10 Hz), más barata que escuchar `/tf` (25 Hz) en la Pi.
   La usan `coverage_map`, `geofence_node` y `waypoint_follower`; el bridge hace lo mismo con su propio código.
 - `sensor_cache.py`: últimas lecturas de sensores con su antigüedad.

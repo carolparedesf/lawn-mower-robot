@@ -23,6 +23,9 @@ class CoverageParams:
     sweep_angle_deg: Optional[float] = None    # None = paralelo al lado mas largo
     start_nearest: bool = True
     turn_extension: float = 0.15               # prolonga cada extremo (sin pasar del margen)
+    # Lo que el seguidor avanza mas alla del extremo al girar en arco (arc_turn: radio wheel_separation / 2).
+    # Se reserva dentro del margen: turn_extension + turn_overshoot <= margin, asi el giro no saca al robot del cerco
+    turn_overshoot: float = 0.0
     min_line_length: float = 0.05
     est_linear: float = 0.2                    # m/s, solo para estimar el tiempo
     est_angular: float = 0.6                   # rad/s
@@ -165,6 +168,11 @@ def _validate(polygon, p: CoverageParams) -> str:
         return 'turn_extension no puede ser negativo'
     if p.turn_extension > p.margin:
         return f'turn_extension ({p.turn_extension} m) mayor que margin ({p.margin} m)'
+    if p.turn_overshoot < 0.0:
+        return 'turn_overshoot no puede ser negativo'
+    if p.turn_extension + p.turn_overshoot > p.margin:
+        return (f'turn_extension ({p.turn_extension} m) + avance del giro en arco ({p.turn_overshoot:.2f} m) '
+                f'mayor que margin ({p.margin} m): el giro sacaria al robot del cerco')
     return ''
 
 

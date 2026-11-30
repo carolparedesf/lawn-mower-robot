@@ -194,6 +194,22 @@ como el mínimo de 0,8 rad/s de la app.
 | `safety_gate` | `max_linear` 0,5; frena por sonares/bumpers/cerco/IMU | `max_angular` 1,5 (solo reduce) |
 | firmware (ESP32) | sin límite de `/cmd_vel` (watchdog 0,5 s) | sin límite: el techo es el PWM del PID (tope 160 de 255, mínimo 70; rueda de 0,0925 m, trocha 0,355 m) |
 
+**Giro en arco para el pasto (`arc_turn:=true` en `nav.launch.py`, apagado por defecto).** En el pasto el robot no gira en el lugar. Con
+`arc_turn` el seguidor, `random_walk` y `perimeter` giran avanzando, con la **misma** velocidad angular, a
+`v = max(arc_linear, |w| · wheel_separation / 2)` (`turn_limits.py`; `arc_linear` 0,09 en cada YAML, `wheel_separation` 0,355 de
+`robot_geometry.yaml`). Con w = 0,9-1,0 rad/s eso da **0,16-0,18 m/s** y no 0,09: con 0,09 m/s la rueda interior iría hacia atrás a -0,07 m/s;
+así queda en 0 y el robot pivotea sobre ella (radio 0,18 m). Los ángulos girados no cambian (giros por tiempo a la misma w).
+- Paralelo: la vuelta entre líneas (0,27 m) se sigue registrando (llegada por `pass_fraction`, simulado: ninguna salteada, error lateral en las
+  líneas ≤ 0,02 m). `coverage_parallel` reserva `wheel_separation / 2` del margen (exige `turn_extension + 0,18 ≤ margin`), así el avance del giro
+  nunca saca al robot del cerco y `safety_gate` no lo frena (simulado en 8 × 5 m: mínimo 0,84 m del borde).
+- `perimeter`: con arco el retroceso tras un contacto es al menos `arc_contact_back_distance` (0,20 m): con 0,10 m la cola rozaba la pared en cada
+  contacto (simulación del cuarto: 857 pasos con choque contra 85 en el lugar; con 0,20 m, 2-8).
+- Cerca de un obstáculo `safety_gate` sigue recortando el avance (sonares, bumper frontal): ahí el giro vuelve a quedar en el lugar.
+
+```bash
+ros2 launch lawnbot_nav nav.launch.py arc_turn:=true
+```
+
 **Velocidad lineal de los modos automáticos** (argumentos de `nav.launch.py`, pisan las YAML):
 - `auto_linear_speed` (0,2 m/s): `max_linear` del seguidor (`auto_parallel`), `linear` de `random_walk` y `est_linear` (la estimación de
   tiempo) de `coverage_parallel`.
@@ -636,7 +652,13 @@ queda alimentado y apagado). Nunca se publica más que `max_duty` del motor.
 
 - **Levantado y volcado se mantienen apagados** `lift_hold_s` / `tilt_hold_s` (3 s) después de resolverse (rebote de bumpers). El firmware entra en estop al
   levantar pero **no lo publica en ROS**, por eso se replica la lógica con los bumpers; los 5 bumpers tienen que estar vigentes para poder detectarlo.
-- **`max_duty_cutter` / `max_duty_trimmer`:** 0,30 por defecto (conservador; lo fija el usuario cuando mida las tensiones). La fórmula es
+- **`max_duty_cutter` / `max_duty_trimmer`:** **0,90** en `blade_controller.yaml` (probado por el grupo: los motores de corte de 24 V necesitan
+  entre 0,9 y 1,0 para girar con carga; se admite hasta 1,0 y más que eso se recorta a 1,0). Sin el YAML el nodo cae al valor conservador del código
+  (0,30).
+- **Arranque suave (`ramp_up_s`, 1,5 s):** al encender, el duty publicado sube de 0 al tope en ese tiempo (0,06 por ciclo de 10 Hz con tope 0,9);
+  al apagar, por **cualquier** motivo (pedido en false, estop, levantado, volcado, fuera del cerco, dato viejo…), cae a 0 en el mismo ciclo, sin rampa.
+  `cutting_motors` mantiene su rampa fija de 0,8/s y su apagado a los 0,5 s sin órdenes; con 1,5 s hasta 0,9 (0,6/s) su rampa no limita.
+- **Fórmula de tensiones (opcional):** si se conocen, el tope baja además a la fórmula
   `tensión_nominal_del_motor / tensión_del_pack_cargado_a_tope` (25,2 V): si se cargan `pack_voltage` y `cutter_nominal_voltage` / `trimmer_nominal_voltage`, el tope baja además a
   ese cociente (un motor de 12 V con el pack a 25,2 V no pasa de 0,48). **Dato que falta: tensión nominal de cada motor.**
 - **`force_cut`:** `/blade/force_cut` anula **solo** la condición de pasto de la cuchilla (también si el dato de pasto falta o está viejo). **Nunca** anula el pedido,

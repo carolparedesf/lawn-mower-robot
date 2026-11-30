@@ -2,7 +2,11 @@ import math
 import random
 import unittest
 
-from lawnbot_nav.blade_logic import (B1, B2, B3, B4, B5, BUMPERS, BladeCore, BladeInputs, BladeParams,
+import os
+
+import yaml
+
+from lawnbot_nav.blade_logic import (B1, B2, B3, B4, B5, BUMPERS, BladeCore, BladeInputs, BladeParams, DutyRamp,
                                      effective_max_duty, tilt_from_quaternion)
 
 
@@ -251,6 +255,89 @@ class DutyCapTests(unittest.TestCase):
                                      cutter_nominal_voltage=12.0, trimmer_nominal_voltage=6.0))
         d = core.evaluate(good(), 0.0)
         self.assertEqual((d.cutter, d.trimmer), (0.5, 0.25))
+
+
+class RampTests(unittest.TestCase):
+    """Arranque suave: 0 -> tope en ramp_up_s; apagar es inmediato."""
+
+    def run_ramp(self, ramp, target, t0, seconds, dt=0.1):
+        out, t = [], t0
+        for _ in range(int(round(seconds / dt))):
+            t += dt
+            out.append(ramp.step(target, t))
+        return out, t
+
+    def test_sube_de_0_al_tope_en_ramp_up_s(self):
+        r = DutyRamp(1.5)
+        self.assertEqual(r.step(0.9, 0.0), 0.0)                                  # primer ciclo: todavia en 0
+        out, _ = self.run_ramp(r, 0.9, 0.0, 2.0)
+        self.assertTrue(all(b >= a for a, b in zip(out, out[1:])), out)        # monotona
+        self.assertAlmostEqual(out[0], 0.06)                                    # 0,9 / 1,5 s * 0,1 s
+        reached = next(i for i, d in enumerate(out) if d >= 0.9 - 1e-9)
+        self.assertAlmostEqual((reached + 1) * 0.1, 1.5, places=6)              # llega a los 1,5 s
+        self.assertEqual(max(out), 0.9)                                         # nunca pasa del tope
+
+    def test_apagar_es_inmediato(self):
+        r = DutyRamp(1.5)
+        self.run_ramp(r, 0.9, 0.0, 3.0)
+        self.assertEqual(r.step(0.0, 3.1), 0.0)
+        r2 = DutyRamp(1.5)
+        self.run_ramp(r2, 0.9, 0.0, 0.7)                                        # a mitad de la rampa
+        self.assertEqual(r2.step(0.0, 0.8), 0.0)
+
+    def test_tras_apagar_vuelve_a_arrancar_desde_0(self):
+        r = DutyRamp(1.5)
+        _, t = self.run_ramp(r, 0.9, 0.0, 3.0)
+        r.step(0.0, t + 0.1)
+        self.assertAlmostEqual(r.step(0.9, t + 0.2), 0.06)
+
+    def test_bajar_el_tope_es_inmediato(self):
+        r = DutyRamp(1.5)
+        _, t = self.run_ramp(r, 0.9, 0.0, 3.0)
+        self.assertEqual(r.step(0.5, t + 0.1), 0.5)
+
+    def test_sin_rampa(self):
+        r = DutyRamp(0.0)
+        self.assertEqual(r.step(0.9, 0.0), 0.9)
+
+    def test_una_pausa_larga_no_salta_al_tope(self):
+        r = DutyRamp(1.5)
+        r.step(0.9, 0.0)
+        self.assertAlmostEqual(r.step(0.9, 10.0), 0.9 / 1.5 * 0.25)            # dt acotado a 0,25 s
+
+    def test_propiedad_nunca_supera_el_objetivo_y_cero_es_cero(self):
+        rng = random.Random(3)
+        r, t = DutyRamp(1.2), 0.0
+        for _ in range(5000):
+            t += rng.choice([0.0, 0.05, 0.1, 0.1, 0.3, 2.0])
+            target = rng.choice([0.0, 0.0, 0.5, 0.9, 1.0])
+            d = r.step(target, t)
+            self.assertLessEqual(d, target + 1e-12)
+            self.assertGreaterEqual(d, 0.0)
+            if target == 0.0:
+                self.assertEqual(d, 0.0)
+
+    def test_condicion_que_falla_a_mitad_de_la_rampa_apaga_en_el_mismo_ciclo(self):
+        core, ramp = BladeCore(BladeParams(max_duty_cutter=0.9)), DutyRamp(1.5)
+        for k in range(5):
+            ramp.step(core.evaluate(good(), k * 0.1).cutter, k * 0.1)
+        self.assertGreater(ramp.duty, 0.0)
+        self.assertEqual(ramp.step(core.evaluate(good(estop=True), 0.5).cutter, 0.5), 0.0)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_yaml_tope_0_90_y_rampa_entre_1_y_2_s(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config', 'blade_controller.yaml')
+        cfg = yaml.safe_load(open(path))['blade_controller']['ros__parameters']
+        self.assertEqual((cfg['max_duty_cutter'], cfg['max_duty_trimmer']), (0.9, 0.9))
+        self.assertTrue(1.0 <= cfg['ramp_up_s'] <= 2.0)
+        self.assertIsInstance(cfg['ramp_up_s'], float)
+
+    def test_se_permite_hasta_1(self):
+        d = BladeCore(BladeParams(max_duty_cutter=1.0, max_duty_trimmer=1.0)).evaluate(good(), 0.0)
+        self.assertEqual((d.cutter, d.trimmer), (1.0, 1.0))
+        d = BladeCore(BladeParams(max_duty_cutter=1.3)).evaluate(good(), 0.0)
+        self.assertEqual(d.cutter, 1.0)                                         # mas de 1 se recorta
 
 
 class TiltTests(unittest.TestCase):

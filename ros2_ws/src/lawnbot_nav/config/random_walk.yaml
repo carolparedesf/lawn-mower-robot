@@ -14,6 +14,11 @@ random_walk:
     turn_speed: 1.0                # rad/s
     max_angular: 1.0
     min_turn: 0.9
+    # Giro en arco (pasto, donde no gira en el lugar). nav.launch.py lo pisa con arc_turn:=true|false (por defecto false).
+    # Gira avanzando a v = max(arc_linear, |w| * wheel_separation / 2) con la misma w: ninguna rueda va hacia atras
+    # (con w = 0,9-1,0 rad/s y 0,355 m entre ruedas: 0,16-0,18 m/s, pivotea sobre la rueda interior)
+    arc_turn: false
+    arc_linear: 0.09            # m/s: piso de v en el giro en arco
     turn_min_deg: 60.0             # giro al azar entre estos angulos tras un obstaculo o bumper
     turn_max_deg: 180.0
     # Tras el borde del cerco el giro apunta al CENTROIDE del cerco (necesita /geofence/polygon y la pose en

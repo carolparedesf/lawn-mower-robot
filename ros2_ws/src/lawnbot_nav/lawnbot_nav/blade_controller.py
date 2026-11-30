@@ -5,6 +5,9 @@ Esos topics los escucha el nodo cutting_motors (que corta solo a los 0,5 s sin o
 10 Hz. Cada motor solo recibe duty > 0 mientras TODAS las condiciones se cumplan (ver blade_logic.py); si falla
 alguna, o un dato esta viejo, se publica 0 de inmediato. Nunca pasa de max_duty.
 
+Arranque suave: al encender, el duty publicado sube de 0 al tope en ramp_up_s (1,5 s); al apagar cae a 0 en el mismo
+ciclo. cutting_motors tiene ademas su propia rampa fija (0,8 de duty por segundo), que con 1,5 s hasta 0,9 no limita.
+
 Los pedidos llegan por /cutter/enable, /trimmer/enable y /blade/force_cut (Bool). El bridge los republica a 2-5 Hz
 mientras la app los mantenga: un `true` vale solo `enable_timeout` (2 s) desde su ultimo refresco, un `false`
 apaga de inmediato, y sin pedidos (o al arrancar) esta todo apagado. force_cut anula SOLO la condicion de pasto.
@@ -20,7 +23,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import Bool, Float32, Int32, String
 
-from lawnbot_nav.blade_logic import BUMPERS, BladeCore, BladeInputs, BladeParams
+from lawnbot_nav.blade_logic import BUMPERS, BladeCore, BladeInputs, BladeParams, DutyRamp
 from lawnbot_nav.node_utils import spin_with_cleanup
 from lawnbot_nav.sensor_cache import SensorCache
 
@@ -48,10 +51,12 @@ class BladeController(Node):
         self.input_timeout = gp('input_timeout').value
         self.imu_timeout = gp('imu_timeout').value
         self.enable_timeout = gp('enable_timeout').value
+        self.ramps = {m: DutyRamp(self.core.p.ramp_up_s) for m in ('cutter', 'trimmer')}
 
         self.cache = SensorCache()
         self.estop = False
         self.last_status = None
+        self.last_log_key = None
         self.last_status_pub = 0.0
 
         self.cutter_pub = self.create_publisher(Float32, gp('cutter_topic').value, 10)
@@ -73,7 +78,7 @@ class BladeController(Node):
         self.create_timer(1.0 / gp('rate_hz').value, self.tick)
         self.get_logger().info(
             f'blade_controller listo: max_duty cuchilla {self.core.p.max_duty_cutter}, trimmer '
-            f'{self.core.p.max_duty_trimmer}, pasadas maximas {self.core.p.max_passes}')
+            f'{self.core.p.max_duty_trimmer}, rampa de arranque {self.core.p.ramp_up_s} s, pasadas maximas {self.core.p.max_passes}')
 
     # ── Entradas ─────────────────────────────────────────────
 
@@ -101,13 +106,20 @@ class BladeController(Node):
             tilt_deg=self.cache.get('tilt', now, self.imu_timeout),
             bumpers={n: self.flag(n, now) for n in BUMPERS}, estop=self.estop)
         decision = self.core.evaluate(inputs, now)
+        targets = (decision.cutter, decision.trimmer)
+        # Arranque suave: sube en ramp_up_s; apagar (objetivo 0) es inmediato
+        decision.cutter = self.ramps['cutter'].step(decision.cutter, now)
+        decision.trimmer = self.ramps['trimmer'].step(decision.trimmer, now)
 
         # Se publica siempre (los ceros tambien): el watchdog de cutting_motors queda alimentado y apagado
         self.cutter_pub.publish(Float32(data=float(decision.cutter)))
         self.trimmer_pub.publish(Float32(data=float(decision.trimmer)))
 
         status = decision.status()
-        if status != self.last_status:
+        # Al log solo los cambios de estado (no cada escalon de la rampa): motivos y si cada motor llego a su tope
+        log_key = (str(decision.reasons), decision.cutter >= targets[0], decision.trimmer >= targets[1])
+        if log_key != self.last_log_key:
+            self.last_log_key = log_key
             self.get_logger().info(status)
         if status != self.last_status or now - self.last_status_pub >= 1.0:
             self.last_status, self.last_status_pub = status, now

@@ -902,7 +902,10 @@ def run_blade():
     small = make(CoverageMap, resolution=0.25)
     check(small.get_logger().has('menor que 0,5 m', 'WARN'), '   y avisa si se configura una celda menor (error del GPS)')
     cm = make(CoverageMap, **load('coverage_map.yaml', 'coverage_map'))
-    bl = make(BladeController, **load('blade_controller.yaml', 'blade_controller'))
+    blade_cfg = load('blade_controller.yaml', 'blade_controller')
+    bl = make(BladeController, **blade_cfg)
+    TOP, TOPT, RAMP = blade_cfg['max_duty_cutter'], blade_cfg['max_duty_trimmer'], blade_cfg['ramp_up_s']
+    check(TOP == TOPT == 0.9 and 1.0 <= RAMP <= 2.0, f'blade_controller.yaml: tope {TOP:.2f} y rampa de {RAMP} s')
     # La inclinacion llega por imu_watchdog (/imu/data -> /imu/tilt_deg), como en nav.launch.py
     wd = make(ImuWatchdog, **load('imu_watchdog.yaml', 'imu_watchdog'))
     fake_tick, cm_tick, bl_tick, wd_tick = robot_node.timer(0.02), cm.timer(0.1), bl.timer(0.1), wd.timer(0.1)
@@ -981,9 +984,30 @@ def run_blade():
     run(2.0)
     check(cutter() == 0.0 and trimmer() == 0.0 and 'sin_pedido' in status(), 'sin pedido: todo en 0 (y se publica el 0 a 10 Hz)')
     S['req_cutter'] = S['req_trimmer'] = True
-    run(1.0)
-    check(cutter() == 0.3 and trimmer() == 0.3, f'pedido y todo en orden: cuchilla {cutter()} y trimmer {trimmer()} (tope 0,30)')
-    check(motor['duty'] == 0.3, '   el modelo de cutting_motors recibe 0,30')
+    n0 = len(bl.pubs['cutter/cmd'].sent)
+    run(1.0 + RAMP)                                           # arranque suave
+    ramp_msgs = [m.data for m in bl.pubs['cutter/cmd'].sent[n0:]]
+    first_top = next(i for i, d in enumerate(ramp_msgs) if d >= TOP - 1e-9)
+    check(all(b >= a for a, b in zip(ramp_msgs, ramp_msgs[1:])) and 0.0 < ramp_msgs[1] < 0.2 * TOP,
+          f'arranque suave: el duty sube de a poco ({ramp_msgs[1]:.2f}, {ramp_msgs[2]:.2f}, {ramp_msgs[3]:.2f}, ...)')
+    check(abs(first_top * 0.1 - RAMP) <= 0.15, f'   y llega al tope a los {first_top * 0.1:.1f} s (ramp_up_s = {RAMP})')
+    check(cutter() == TOP and trimmer() == TOPT, f'pedido y todo en orden: cuchilla {cutter()} y trimmer {trimmer()} (tope del yaml {TOP:.2f})')
+    check(motor['duty'] == TOP, f'   el modelo de cutting_motors recibe {TOP:.2f}')
+
+    # Corte a mitad de la rampa: el ciclo siguiente ya publica 0 (sin rampa de bajada)
+    S['estop'] = True
+    run(0.25)
+    S['estop'] = False
+    run(0.7)                                                  # a mitad de la rampa
+    mid = cutter()
+    S['estop'] = True
+    n0 = len(bl.pubs['cutter/cmd'].sent)
+    run(0.1)
+    after = [m.data for m in bl.pubs['cutter/cmd'].sent[n0:]]
+    check(0.0 < mid < TOP and after and after[0] == 0.0 and motor['duty'] == 0.0,
+          f'estop a mitad de la rampa (duty {mid:.2f}): el primer mensaje siguiente ya es 0, sin rampa de bajada')
+    S['estop'] = False
+    run(0.3 + RAMP)
 
     def trips(text, setup, undo, both=True, expect=None, hold=0.0):
         setup()
@@ -991,8 +1015,8 @@ def run_blade():
         ok = cutter() == 0.0 and (not both or trimmer() == 0.0)
         check(ok and (expect is None or expect in status()), f'{text} -> /cutter/cmd = 0' + (' y /trimmer/cmd = 0' if both else '') + f'   [{status()}]')
         undo()
-        run(0.3 + hold)
-        check(cutter() == 0.3, '   y al resolverse vuelve a encender')
+        run(0.3 + hold + RAMP)
+        check(cutter() == TOP, '   y al resolverse vuelve a encender')
 
     # ── una por una, las condiciones ──
     def req_off():
@@ -1005,26 +1029,26 @@ def run_blade():
     S['mute'].add('req_cutter')
     t0 = R.MONO['t']
     run(1.0)
-    check(cutter() == 0.3, 'pedido sin refrescar por 1 s: todavia vigente')
+    check(cutter() == TOP, 'pedido sin refrescar por 1 s: todavia vigente')
     while cutter() != 0.0 and R.MONO['t'] - t0 < 5.0:
         run(0.1)
     waited = R.MONO['t'] - t0
-    check(cutter() == 0.0 and 1.9 <= waited <= 2.3 and trimmer() == 0.3,
+    check(cutter() == 0.0 and 1.9 <= waited <= 2.3 and trimmer() == TOPT,
           f'pedido de la cuchilla sin refresco: vence a los {waited:.1f} s (el del trimmer, refrescado, sigue)')
     S['mute'].discard('req_cutter')
-    run(0.3)
-    check(cutter() == 0.3, '   y al volver el refresco vuelve a encender')
+    run(0.3 + RAMP)
+    check(cutter() == TOP, '   y al volver el refresco vuelve a encender')
 
     # force_cut: anula solo el pasto
     S['grass'] = False
     run(0.3)
     check(cutter() == 0.0, 'sin pasto y sin force_cut: la cuchilla en 0')
     S['force_cut'] = True
-    run(0.3)
-    check(cutter() == 0.3 and 'force_cut' not in status(), 'con force_cut: la cuchilla corta aunque no haya pasto')
+    run(0.3 + RAMP)
+    check(cutter() == TOP and 'force_cut' not in status(), 'con force_cut: la cuchilla corta aunque no haya pasto')
     S['mute'].add('grass')
     run(1.3)
-    check(cutter() == 0.3, '   tambien con el dato de pasto viejo')
+    check(cutter() == TOP, '   tambien con el dato de pasto viejo')
     S['mute'].discard('grass')
     for text, setup, undo in (
             ('fuera del cerco', lambda: S.update(inside_force=False), lambda: S.update(inside_force=None)),
@@ -1051,16 +1075,16 @@ def run_blade():
 
     # umbral de volcado por defecto: 20 grados
     S['imu'] = (0.1305, 0.0, 0.0, 0.9914)                    # roll de 15 grados
-    run(0.3)
-    check(cutter() == 0.3, 'inclinacion de 15 grados: sigue cortando')
+    run(0.3 + RAMP)
+    check(cutter() == TOP, 'inclinacion de 15 grados: sigue cortando')
     S['imu'] = (0.2164, 0.0, 0.0, 0.9763)                    # roll de 25 grados
     run(0.25)
     check(cutter() == 0.0 and 'volcado' in status(), 'inclinacion de 25 grados (> 20): apaga en el ciclo siguiente')
     S['imu'] = (0.0, 0.0, 0.0, 1.0)
     run(2.5)
     check(cutter() == 0.0, '   ya nivelada sigue apagada durante la espera')
-    run(1.0)
-    check(cutter() == 0.3, '   y rearma a los 3 s')
+    run(1.0 + RAMP)
+    check(cutter() == TOP, '   y rearma a los 3 s')
     def inside_off():
         S['inside_force'] = False
     def inside_on():
@@ -1072,7 +1096,7 @@ def run_blade():
         S['grass'] = True
     S['grass'] = False
     run(0.25)
-    check(cutter() == 0.0 and trimmer() == 0.3, 'sin pasto: la cuchilla en 0 pero el trimmer sigue (el pasto solo afecta a la cuchilla)')
+    check(cutter() == 0.0 and trimmer() == TOPT, 'sin pasto: la cuchilla en 0 pero el trimmer sigue (el pasto solo afecta a la cuchilla)')
     S['grass'] = True
     run(0.3)
     for a, b in (('bumper/B3_left', 'bumper/B4_right'), ('bumper/B1_front_left', 'bumper/B5_back'), ('bumper/B2_front_right', 'bumper/B5_back')):
@@ -1084,7 +1108,7 @@ def run_blade():
     S['bumpers']['bumper/B1_front_left'] = True
     S['bumpers']['bumper/B3_left'] = True
     run(0.3)
-    check(cutter() == 0.3, 'dos bumpers que no son un par de levantado (B1 + B3): sigue cortando')
+    check(cutter() == TOP, 'dos bumpers que no son un par de levantado (B1 + B3): sigue cortando')
     S['bumpers']['bumper/B1_front_left'] = S['bumpers']['bumper/B3_left'] = False
     def tilt():
         S['imu'] = (0.4067, 0.0, 0.0, 0.9135)               # roll de 48 grados
@@ -1109,8 +1133,8 @@ def run_blade():
         check(cutter() == 0.0 and (trimmer() == 0.0 or not both) and waited <= 1.3,
               f'dato viejo ({what}): /cutter/cmd = 0 a los {waited:.1f} s [{status()}]')
         S['mute'].discard(key)
-        run(0.6)
-        check(cutter() == 0.3, '   y vuelve al reanudarse el dato')
+        run(0.6 + RAMP)
+        check(cutter() == TOP, '   y vuelve al reanudarse el dato')
 
     # ── pasadas por celda: la tercera pasada por la misma linea ya no corta ──
     R.advance(0.0)
@@ -1129,10 +1153,10 @@ def run_blade():
         S['speed'] = 0.0
         run(0.5)
     by_pass = {k: {c for kk, c in outcomes if kk == k} for k in range(3)}
-    check(by_pass[0] == {0.3} and by_pass[1] == {0.3}, 'primera y segunda pasada por la linea: corta (celdas con 0 y 1 pasadas)')
+    check(by_pass[0] == {TOP} and by_pass[1] == {TOP}, 'primera y segunda pasada por la linea: corta (celdas con 0 y 1 pasadas)')
     check(by_pass[2] == {0.0} and all('celda_con_demasiadas_pasadas' in t for t in third_status),
           f'tercera pasada: no corta (2 pasadas completadas) [{sorted(third_status)[0]}]')
-    check(max_cutter[0] <= 0.30 + 1e-12, 'en todo el escenario ningun duty supero el tope de 0,30')
+    check(max_cutter[0] <= TOP + 1e-12, f'en todo el escenario ningun duty supero el tope de {TOP:.2f}')
 
     # ── el modelo del motor: el watchdog de 0,5 s ya lo apagaria, pero no se depende de el ──
     bl.shutdown_cleanup()
@@ -2157,7 +2181,7 @@ def run_sonar_prefix():
     check('sonar/left' in own.subs and 'sonar_filtered/center' in own.subs, 'safety_gate: un topic propio de un sonar tiene prioridad sobre el prefijo')
     launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
     check("DeclareLaunchArgument('use_sonar_filter', default_value='true')" in launch, 'nav.launch.py: use_sonar_filter por defecto true')
-    check(launch.count('sonar_prefix, use_sim_time') == 5 and "executable='sonar_filter'" in launch, '   y el prefijo llega a los cinco consumidores')
+    check(launch.count('sonar_prefix, use_sim_time') + launch.count('sonar_prefix, arc_turn, use_sim_time') == 5 and "executable='sonar_filter'" in launch, '   y el prefijo llega a los cinco consumidores')
 
 
 def run_gate_hysteresis():
@@ -2515,6 +2539,88 @@ def run_follower_map():
           'al salir de auto_parallel: ceros y deja de recibir pose / timer')
 
 
+def run_arc_turn():
+    print('\n[24] giro en arco (arc_turn:=true): seguidor + coverage_parallel en el cerco, random_walk y perimeter')
+    import yaml
+    from lawnbot_nav.coverage_logic import generate_coverage
+    from lawnbot_nav.coverage_parallel import CoverageParallel
+    from lawnbot_nav.fake_robot import FakeRobot
+    from lawnbot_nav.geofence_logic import signed_distance
+    from lawnbot_nav.perimeter import Perimeter
+    from lawnbot_nav.random_walk import RandomWalk
+    from lawnbot_nav.waypoint_follower import WaypointFollower
+    cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
+    load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
+    geo = yaml.safe_load(open(os.path.join(cfg_dir, 'robot_geometry.yaml')))['/**']['ros__parameters']
+    launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
+    check("DeclareLaunchArgument('arc_turn', default_value='false')" in launch and launch.count('arc_turn, ') == 4,
+          'nav.launch.py: arc_turn (false por defecto) llega a waypoint_follower, random_walk, perimeter y coverage_parallel')
+
+    # Por defecto apagado; con arc_turn:=true (y wheel_separation de robot_geometry.yaml) cada nodo lo toma
+    on = dict(arc_turn=True, wheel_separation=geo['wheel_separation'])
+    fol_cfg = load('waypoint_follower_map.yaml', 'waypoint_follower')
+    check(not make(WaypointFollower, **fol_cfg).core.p.arc_turn and not make(RandomWalk, **load('random_walk.yaml', 'random_walk')).core.p.arc_turn
+          and not make(Perimeter, **load('perimeter.yaml', 'perimeter')).core.p.arc_turn,
+          'sin arc_turn: los tres giran en el lugar (como antes)')
+    f = make(WaypointFollower, **dict(fol_cfg, **on))
+    rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), **on))
+    pm = make(Perimeter, **dict(load('perimeter.yaml', 'perimeter'), **on))
+    cov = make(CoverageParallel, **dict(load('coverage.yaml', 'coverage_parallel'), **on))
+    check(f.core.p.arc_turn and rw.core.p.arc_turn and pm.core.p.arc_turn and f.core.p.wheel_separation == 0.355,
+          'con arc_turn: seguidor, random_walk y perimeter giran en arco (separacion de ruedas 0,355 m)')
+    check(abs(cov.params.turn_overshoot - 0.1775) < 1e-9,
+          f'coverage_parallel reserva {cov.params.turn_overshoot:.2f} m del margen para el avance del giro')
+
+    # El seguidor recorre el paralelo de un cerco de 8 x 5 m girando en arco
+    fence = [(0.0, 0.0), (8.0, 0.0), (8.0, 5.0), (0.0, 5.0)]
+    plan = generate_coverage(fence, cov.params, (1.0, 1.0))
+    check(plan.ok, f'ruta del paralelo: {plan.n_lines} lineas a {plan.spacing:.2f} m')
+    a, b = plan.path[0], plan.path[1]
+    robot_node = make(FakeRobot, frame_id='map', cmd_topic='cmd_vel_waypoint', x=a[0], y=a[1],
+                      yaw=math.atan2(b[1] - a[1], b[0] - a[0]), tau=0.1)
+    fake_tick = robot_node.timer(0.02)
+    cmd_cb = robot_node.subs['cmd_vel_waypoint']
+    f.subs['geofence/status'](R.String('OK'))
+    f.subs['follower/path'](R.Path('map', plan.path))
+    st = {'last': -1, 'edge_min': 99.0, 'inside_false': 0, 'reached': {}}
+    turns, back = [], []
+    t0 = R.MONO['t']
+    while R.MONO['t'] - t0 < 1500.0:
+        R.advance(0.02)
+        if int(R.MONO['t']) != st['last']:
+            st['last'] = int(R.MONO['t'])
+            f.subs['nav/active_mode'](R.String('auto_parallel'))
+        fake_tick()
+        r = robot_node.robot
+        edge = signed_distance((r.x, r.y), fence)
+        st['edge_min'] = min(st['edge_min'], edge)
+        st['inside_false'] += edge < 0.0                     # /geofence/inside false: safety_gate frenaria
+        robot_node.publish_odom()
+        f.subs['odometry/global'](robot_node.pubs['odometry/global'].last)
+        f.subs['geofence/inside'](R.Bool(edge >= 0.0))
+        pub = f.pubs['cmd_vel_waypoint']
+        n0, k = len(pub.sent), f.core.k
+        if f.res.running:
+            f.timer(0.05)()
+        if f.core.k != k:
+            st['reached'][k] = (r.x, r.y)
+        for m in pub.sent[n0:]:
+            if f.core.info.get('phase') == 'rotate':
+                turns.append((m.linear.x, m.angular.z))
+            back.append(m.linear.x - abs(m.angular.z) * 0.355 / 2)
+            cmd_cb(m)
+        if f.core.state == 'DONE':
+            break
+    check(f.core.state == 'DONE', f'completa las {plan.n_lines} lineas girando en arco ({R.MONO["t"] - t0:.0f} s)')
+    check(turns and all(v > 0.0 and abs(w) >= 0.9 for v, w in turns),
+          f'cada giro avanza ({min(v for v, w in turns):.2f}-{max(v for v, w in turns):.2f} m/s) con la misma w (0,9-1,0 rad/s)')
+    check(min(back) >= -1e-9, 'ninguna rueda va hacia atras en todo el recorrido')
+    changes = [st['reached'][k] for k in range(2, len(plan.path), 2) if k in st['reached']]
+    check(len(changes) == plan.n_lines - 1, f'no se saltea ninguna vuelta entre lineas ({len(changes)} cambios de linea alcanzados)')
+    check(st['inside_false'] == 0 and st['edge_min'] > 0.5,
+          f'nunca sale del cerco al girar (minimo {st["edge_min"]:.2f} m del borde): safety_gate no lo frena')
+
+
 if __name__ == '__main__':
     run_geofence_datum()
     run_geofence_navsat()
@@ -2541,4 +2647,5 @@ if __name__ == '__main__':
     run_corner_sonar_angle()
     run_imu_watchdog()
     run_follower_map()
+    run_arc_turn()
     print(f"\n{CHECKS['ok']} comprobaciones OK")

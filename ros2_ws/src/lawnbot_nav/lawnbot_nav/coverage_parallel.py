@@ -27,6 +27,7 @@ from lawnbot_nav.coverage_logic import (CoverageParams, format_status,
                                         generate_coverage)
 from lawnbot_nav.node_utils import spin_with_cleanup
 from lawnbot_nav.tf_utils import lookup_pose
+from lawnbot_nav.turn_limits import WHEEL_SEPARATION
 
 LATCHED = QoSProfile(
     history=HistoryPolicy.KEEP_LAST, depth=1,
@@ -48,6 +49,8 @@ class CoverageParallel(Node):
         d('sweep_angle_deg', 0.0)          # usado solo si sweep_angle_auto es False
         d('start_nearest', True)
         d('turn_extension', 0.15)          # m; no puede superar a margin
+        d('arc_turn', False)               # el seguidor gira en arco: se reserva wheel_separation / 2 del margen
+        d('wheel_separation', WHEEL_SEPARATION)   # config/robot_geometry.yaml
         d('est_linear', 0.2)
         d('est_angular', 0.6)
         d('frame_id', 'map')
@@ -61,6 +64,7 @@ class CoverageParallel(Node):
             margin=gp('margin').value,
             sweep_angle_deg=None if gp('sweep_angle_auto').value else gp('sweep_angle_deg').value,
             start_nearest=gp('start_nearest').value, turn_extension=gp('turn_extension').value,
+            turn_overshoot=gp('wheel_separation').value / 2.0 if gp('arc_turn').value else 0.0,
             est_linear=gp('est_linear').value, est_angular=gp('est_angular').value)
         self.frame_id = gp('frame_id').value
         self.base_frame = gp('base_frame').value

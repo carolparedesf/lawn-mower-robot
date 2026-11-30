@@ -8,9 +8,13 @@ blade_controller:
     trimmer_topic: trimmer/cmd
     grass_topic: vision/grass_present
 
-    # Tope del duty publicado por motor [0..1]. CONSERVADOR: subirlo solo con la tension del motor y del pack.
-    max_duty_cutter: 1
-    max_duty_trimmer: 1
+    # Tope del duty publicado por motor [0..1; mas de 1 se recorta a 1]. Probado por el grupo: los motores de corte
+    # (24 V) necesitan entre 0,9 y 1,0 para girar con carga.
+    max_duty_cutter: 0.90
+    max_duty_trimmer: 0.90
+    # Arranque suave: al encender, el duty sube de 0 al tope en este tiempo [s] (0 = sin rampa).
+    # Al apagar (pedido en false, estop, levantado, volcado, dato viejo, ...) cae a 0 en el mismo ciclo, sin rampa.
+    ramp_up_s: 1.5
     # Si se conocen las tensiones, el tope se limita ademas a tension_nominal_del_motor / tension_del_pack.
     # PENDIENTE DE MEDIR (0 = desconocida, no limita):
     pack_voltage: 0.0

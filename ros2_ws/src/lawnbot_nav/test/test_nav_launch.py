@@ -114,5 +114,32 @@ class SimWorldLaunchTests(unittest.TestCase):
             load_sim().world_config('/share', 'jardin')
 
 
+@unittest.skipUnless(HAVE_LAUNCH, 'requiere ROS 2 (launch, launch_ros)')
+class ArcTurnLaunchTests(unittest.TestCase):
+    """arc_turn:=true (giro en arco para el pasto) llega a los nodos que giran y a coverage_parallel; apagado por defecto."""
+
+    def setUp(self):
+        try:
+            self.entities = load().entities
+        except Exception as e:
+            if type(e).__name__ == 'PackageNotFoundError':
+                self.skipTest('lawnbot_nav no esta instalado en el entorno ROS')
+            raise
+
+    def test_apagado_por_defecto(self):
+        args = {e.name: ''.join(t.text for t in e.default_value)
+                for e in self.entities if isinstance(e, DeclareLaunchArgument)}
+        self.assertEqual(args['arc_turn'], 'false')
+
+    def test_llega_a_los_cuatro_nodos(self):
+        for exe in ('waypoint_follower', 'random_walk', 'perimeter', 'coverage_parallel'):
+            node = next(e for e in self.entities if isinstance(e, Node) and e.node_executable == exe)
+            params = node._Node__parameters
+            keys = {''.join(t.text for t in k) for p in params if isinstance(p, dict) for k in p}
+            self.assertIn('arc_turn', keys, exe)
+            files = [''.join(t.text for t in p.param_file) for p in params if hasattr(p, 'param_file')]
+            self.assertTrue(any(f.endswith('robot_geometry.yaml') for f in files), exe)   # wheel_separation
+
+
 if __name__ == '__main__':
     unittest.main()

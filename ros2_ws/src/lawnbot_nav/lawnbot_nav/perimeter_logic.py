@@ -28,7 +28,7 @@ import random
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from lawnbot_nav.turn_limits import in_place_turn_speed
+from lawnbot_nav.turn_limits import ARC_LINEAR, WHEEL_SEPARATION, in_place_turn_speed, turn_command
 
 SEARCH_FORWARD = 'SEARCH_FORWARD'
 SEARCH_ARC = 'SEARCH_ARC'
@@ -54,6 +54,14 @@ class PerimeterParams:
     max_angular: float = 1.0             # rad/s: tope de cualquier giro
     # Minimo efectivo de los giros en el lugar (contacto, esquina, busqueda): se acotan a [min_turn, max_angular]
     min_turn: float = 0.9
+    # Giro en arco (pasto): los giros en el lugar avanzan a max(arc_linear, |w| * wheel_separation / 2), con la misma w
+    # (ninguna rueda hacia atras; turn_limits.py). Los angulos no cambian: los giros son por tiempo a la misma w
+    arc_turn: bool = False
+    arc_linear: float = ARC_LINEAR
+    wheel_separation: float = WHEEL_SEPARATION
+    # Con arc_turn el retroceso tras un contacto es al menos esto [m]: pivoteando sobre la rueda interior, con 0,10 m la cola
+    # rozaba la pared en cada contacto (simulacion: 857 pasos con choque contra 85 en el lugar; con 0,20 m, 2)
+    arc_contact_back_distance: float = 0.20
 
     # ── Contacto con el bumper (modo base) ──
     seek_turn: float = 0.3               # rad/s: curva hacia la pared mientras no hay contacto
@@ -223,7 +231,8 @@ class PerimeterCore:
 
         # Retroceso y giro tras un contacto
         if self.state == CONTACT_BACK:
-            back_time = p.contact_back_distance / p.contact_back_speed
+            back = max(p.contact_back_distance, p.arc_contact_back_distance) if p.arc_turn else p.contact_back_distance
+            back_time = back / p.contact_back_speed
             if now - self.state_since >= back_time or inp.back_bumper:
                 self._set(CONTACT_TURN, now)
             else:
@@ -239,7 +248,7 @@ class PerimeterCore:
                 self._set(CONTACT_FWD, now)
                 return p.contact_forward_speed, 0.0
             else:
-                return 0.0, -self.sign * self.contact_w
+                return self._turn(-self.sign * self.contact_w)
         if self.state == CONTACT_FWD:
             if now - self.state_since >= p.contact_forward_time_s:
                 self._set(CORNER if self.prev_state == CORNER else FOLLOW, now)   # desde una esquina, sigue en ella
@@ -274,13 +283,13 @@ class PerimeterCore:
                 self._set(CORNER_BACK, now)
                 return -p.contact_back_speed, 0.0
             else:
-                return 0.0, -self.sign * self.corner_w
+                return self._turn(-self.sign * self.corner_w)
         elif center_blocked and not contact and self.state in (FOLLOW, SEARCH_FORWARD, SEARCH_ARC, SEARCH_TURN):
             self.last_contact = now                       # una pared al frente tambien cuenta como borde encontrado
             self._set(CORNER, now)
             self.corner_since = now
             self.corner_backs = 0
-            return 0.0, -self.sign * self.corner_w
+            return self._turn(-self.sign * self.corner_w)
 
         # Contacto: retrocede y se aleja. Si toca la cola (bumper trasero) no se puede retroceder:
         # al reves, se avanza para liberarla.
@@ -399,11 +408,11 @@ class PerimeterCore:
         p = self.p
         if self.state == SEARCH_TURN:
             if now < self.search_until:
-                return 0.0, self.search_turn_sign * self.search_w
+                return self._turn(self.search_turn_sign * self.search_w)
             self.state = SEARCH_FORWARD
         if inp is not None and self._near_edge_facing_out(inp):
             self._start_edge_turn(inp, now)
-            return 0.0, self.search_turn_sign * self.search_w
+            return self._turn(self.search_turn_sign * self.search_w)
         self.state = SEARCH_FORWARD
         return p.search_speed, 0.0
 
@@ -428,6 +437,10 @@ class PerimeterCore:
         self.search_edge_turns += 1
         self.state = SEARCH_TURN
         self.search_until = now + magnitude / self.search_w
+
+    def _turn(self, w: float):
+        """Giro en el lugar, o en arco con arc_turn (turn_limits.turn_command)."""
+        return turn_command(w, self.p.arc_turn, self.p.arc_linear, self.p.wheel_separation)
 
     def _fail(self, reason: str, now: float):
         self.state = FAILED

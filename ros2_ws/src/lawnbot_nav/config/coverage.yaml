@@ -11,6 +11,9 @@ coverage_parallel:
     # Prolonga cada extremo de linea [m] para que la cuchilla llegue al final real aunque el
     # seguidor corte la esquina. No puede superar a margin.
     turn_extension: 0.15
+    # Con giro en arco (nav.launch.py arc_turn:=true) el seguidor avanza hasta wheel_separation / 2 (0,18 m) mas alla del
+    # extremo al girar: se reserva dentro del margen (turn_extension + 0,18 <= margin) para no salir del cerco.
+    arc_turn: false
 
     # Solo para estimar el tiempo en /coverage/status
     est_linear: 0.2             # m/s, solo para estimar el tiempo (nav.launch.py: auto_linear_speed)

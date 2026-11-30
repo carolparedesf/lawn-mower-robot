@@ -69,9 +69,12 @@ class AnguloCompartidoTests(unittest.TestCase):
         self.assertNotIn('-0.18068', text)
 
     def test_los_launch_cargan_el_archivo_compartido(self):
-        for launch, expected in (('nav.launch.py', 3), ('sim_world.launch.py', 1)):
-            with open(os.path.join(HERE, '..', 'launch', launch)) as f:
-                self.assertEqual(f.read().count('robot_geometry.yaml'), expected, launch)
+        # nav.launch.py: perimeter, coverage_map y potential_field (angulo de los sonares) y, por wheel_separation del giro en
+        # arco, waypoint_follower, random_walk y coverage_parallel
+        with open(os.path.join(HERE, '..', 'launch', 'nav.launch.py')) as f:
+            self.assertEqual(f.read().count("cfg('robot_geometry.yaml')"), 6)
+        with open(os.path.join(HERE, '..', 'launch', 'sim_world.launch.py')) as f:
+            self.assertEqual(f.read().count('robot_geometry.yaml'), 1)
 
     def test_el_yaml_compartido_usa_comodin_de_nodos(self):
         with open(os.path.join(CONFIG, 'robot_geometry.yaml')) as f:

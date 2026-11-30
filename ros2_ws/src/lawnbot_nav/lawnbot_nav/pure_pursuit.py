@@ -7,6 +7,8 @@ import math
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
+from lawnbot_nav.turn_limits import ARC_LINEAR, WHEEL_SEPARATION, turn_command
+
 IDLE = 'IDLE'
 RECOVER_TURN = 'recover_turn'        # reintento: giro en el lugar mas fuerte
 RECOVER_FORWARD = 'recover_forward'  # reintento: avanzar un poco (destraba las ruedas locas al girar)
@@ -56,6 +58,11 @@ class FollowerParams:
     # cuenta como alcanzado aunque no se haya recorrido pass_fraction del tramo.
     route_tolerance_ratio: float = 0.4
     min_route_tolerance: float = 0.05
+    # Giro en arco (pasto): los giros (y el reintento de giro) avanzan a max(arc_linear, |w| * wheel_separation / 2)
+    # en vez de v = 0, con la misma w: ninguna rueda va hacia atras (turn_limits.py)
+    arc_turn: bool = False
+    arc_linear: float = ARC_LINEAR
+    wheel_separation: float = WHEEL_SEPARATION
 
 
 def wrap_pi(a: float) -> float:
@@ -227,7 +234,7 @@ class WaypointFollowerCore:
             # El giro de reintento termina al quedar alineado (no gira a ciegas todo el tiempo)
             aligned = kind == RECOVER_TURN and abs(alpha) < p.rotate_in_place_angle * p.rotate_exit_ratio
             if now < until and not aligned:
-                v, w = ((0.0, sign * p.recovery_angular) if kind == RECOVER_TURN else (p.recovery_linear, 0.0))
+                v, w = (self._turn(sign * p.recovery_angular) if kind == RECOVER_TURN else (p.recovery_linear, 0.0))
                 self.info = {'k': self.k, 'n': len(self.wps), 'dist': d_goal, 'alpha': alpha,
                              'v': v, 'w': w, 'phase': kind, 'tol': self.tol}
                 return v, w
@@ -244,7 +251,7 @@ class WaypointFollowerCore:
 
         if self.rotating:
             mag = min(max(p.turn_gain * abs(alpha), p.min_turn), p.max_angular)
-            v, w = 0.0, math.copysign(mag, alpha)
+            v, w = self._turn(math.copysign(mag, alpha))
             phase = 'rotate'
         else:
             kappa = 2.0 * yr / (ld * ld)
@@ -267,7 +274,7 @@ class WaypointFollowerCore:
                 sign = math.copysign(1.0, alpha) if alpha else 1.0
                 self.recovery = (kind, now + p.recovery_time_s, sign)
                 self.events.append(('recovering', self.recoveries, kind))
-                v, w = ((0.0, sign * p.recovery_angular) if kind == RECOVER_TURN else (p.recovery_linear, 0.0))
+                v, w = (self._turn(sign * p.recovery_angular) if kind == RECOVER_TURN else (p.recovery_linear, 0.0))
                 phase = kind
             else:
                 self.state = ERROR
@@ -279,6 +286,10 @@ class WaypointFollowerCore:
         return v, w
 
     # ── Internos ─────────────────────────────────────────────
+
+    def _turn(self, w: float):
+        """Giro en el lugar, o en arco con arc_turn (turn_limits.turn_command)."""
+        return turn_command(w, self.p.arc_turn, self.p.arc_linear, self.p.wheel_separation)
 
     def _anchor(self, pose: Pose) -> None:
         if self.route is not None:          # las rutas por topic siempre son absolutas

@@ -7,6 +7,9 @@ Cada motor (cuchilla `cutter` y `trimmer`) solo recibe duty > 0 si TODAS estas c
 `force_cut` anula UNICAMENTE la condicion de pasto (tambien si el dato falta); nunca el pedido, el cerco, el
 levantado, el volcado, el estop, las pasadas ni la vigencia de los demas datos.
 Nunca se publica mas que `max_duty` de cada motor.
+
+Arranque suave (DutyRamp): al encender, el duty sube de 0 al tope en `ramp_up_s` segundos; al apagar (cualquier
+condicion que falle) cae a 0 en el mismo ciclo, sin rampa.
 """
 import math
 from dataclasses import dataclass, field
@@ -33,6 +36,7 @@ class BladeParams:
     max_tilt_deg: float = 20.0          # inclinacion (roll/pitch combinados) que se considera volcado
     tilt_hold_s: float = 3.0            # tras volcarse, se mantiene apagado este tiempo
     lift_hold_s: float = 3.0            # idem tras detectar levantado (rebote de bumpers)
+    ramp_up_s: float = 1.5              # arranque suave: 0 -> tope en este tiempo (0 = sin rampa). Apagar es inmediato
 
 
 @dataclass
@@ -132,3 +136,28 @@ class BladeCore:
         trimmer = effective_max_duty(p.max_duty_trimmer, p.trimmer_nominal_voltage, p.pack_voltage)
         return BladeDecision(0.0 if reasons['cutter'] else cutter,
                              0.0 if reasons['trimmer'] else trimmer, reasons)
+
+
+class DutyRamp:
+    """Arranque suave de UN motor: sube hacia el objetivo en `ramp_up_s` s (desde 0) y baja de inmediato.
+
+    La pendiente es objetivo / ramp_up_s, asi la rampa dura lo mismo con cualquier tope. Un objetivo 0 (motor apagado
+    por cualquier condicion) pone el duty en 0 en ese mismo llamado. El dt entre llamados se acota a `max_dt` para que
+    una pausa larga del nodo no se convierta en un salto. Nunca devuelve mas que el objetivo ni menos que 0.
+    """
+
+    def __init__(self, ramp_up_s: float, max_dt: float = 0.25):
+        self.ramp_up_s = max(0.0, ramp_up_s)
+        self.max_dt = max_dt
+        self.duty = 0.0
+        self.last: Optional[float] = None
+
+    def step(self, target: float, now: float) -> float:
+        target = max(0.0, target)
+        dt = 0.0 if self.last is None else min(max(now - self.last, 0.0), self.max_dt)
+        self.last = now
+        if target <= 0.0 or self.duty >= target or self.ramp_up_s <= 0.0:
+            self.duty = target                          # apagar, bajar el tope o sin rampa: de inmediato
+        else:
+            self.duty = min(target, self.duty + target / self.ramp_up_s * dt)
+        return self.duty

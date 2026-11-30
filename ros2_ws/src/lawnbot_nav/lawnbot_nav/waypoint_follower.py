@@ -36,6 +36,7 @@ from lawnbot_nav.odom_pose import OdomPose
 from lawnbot_nav.pure_pursuit import (ERROR, IDLE, RUNNING, FollowerParams,
                                       WaypointFollowerCore)
 from lawnbot_nav.tf_utils import lookup_pose
+from lawnbot_nav.turn_limits import ARC_LINEAR, WHEEL_SEPARATION
 
 LATCHED = QoSProfile(
     history=HistoryPolicy.KEEP_LAST, depth=1,
@@ -85,6 +86,9 @@ class WaypointFollower(Node):
         d('auto_start_timeout_s', 30.0)
         d('require_geofence_for_auto_start', True)
         d('max_path_points', 1000)
+        d('arc_turn', False)                  # pasto: girar avanzando (ninguna rueda hacia atras) en vez de en el lugar
+        d('arc_linear', ARC_LINEAR)           # m/s: piso de v del giro en arco
+        d('wheel_separation', WHEEL_SEPARATION)   # config/robot_geometry.yaml
 
         gp = self.get_parameter
         flat = [float(x) for x in gp('waypoints').value]
@@ -114,7 +118,10 @@ class WaypointFollower(Node):
             recovery_time_s=gp('recovery_time_s').value,
             tf_abort_s=gp('tf_abort_s').value,
             route_tolerance_ratio=gp('route_tolerance_ratio').value,
-            min_route_tolerance=gp('min_route_tolerance').value))
+            min_route_tolerance=gp('min_route_tolerance').value,
+            arc_turn=gp('arc_turn').value,
+            arc_linear=gp('arc_linear').value,
+            wheel_separation=gp('wheel_separation').value))
 
         self.frame_id = gp('frame_id').value
         self.base_frame = gp('base_frame').value
