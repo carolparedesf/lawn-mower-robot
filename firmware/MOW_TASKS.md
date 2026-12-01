@@ -34,7 +34,8 @@ integral 185), con una rueda simulada con carga de pasto y un stub de `Arduino.h
 
 Arrancar cuesta mas que mantenerse andando (friccion estatica, pasto). Por rueda, en `DiffDrive` (solo env `mow_tasks`):
 
-- Referencia != 0 y |w| medida < `WHEEL_KICK_STUCK_RADS` (0,3 rad/s) durante `WHEEL_KICK_STUCK_MS` (100 ms): PWM
+- Referencia != 0 y la rueda no avanza en el sentido pedido (w medida · sentido < `WHEEL_KICK_STUCK_RADS`, 0,3 rad/s; en un
+  giro en el lugar la otra rueda puede arrastrarla hacia atras y con |w| eso no contaba) durante `WHEEL_KICK_STUCK_MS` (100 ms): PWM
   `WHEEL_PWM_MAX` en el sentido pedido durante `WHEEL_KICK_MS` (300 ms, maximo 500) o hasta que gira a
   min(`WHEEL_KICK_MOVING_RADS` 0,5, |ref|) en ese sentido.
 - Al terminar: PID con el termino integral precargado en `WHEEL_KICK_I_PRELOAD_PWM` (90 de 185). Si sigue trabada espera

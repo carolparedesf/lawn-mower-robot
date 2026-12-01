@@ -308,6 +308,39 @@ static void test_kick_giros_y_sentidos() {
     CHECK(arc_kick > 0);
 }
 
+static void test_kick_giro_en_el_lugar_rueda_arrastrada_hacia_atras() {
+    // Giro a 1,5 rad/s: cada rueda pide +-1,5 * 0,1775 / 0,0925 = +-2,88 rad/s. Si la otra rueda la arrastra en contra
+    // (-0,5 rad/s con referencia +2,88) no avanza en el sentido pedido: antes |w| = 0,5 >= 0,3 no contaba como trabada
+    const float ref = 1.5f * 0.1775f / 0.0925f;
+    PID p = make_new(); WheelKick k(kick_cfg());
+    int kicked = 0;
+    for (uint32_t t = 0; t < 400; t += STEP_MS) {
+        int pwm = wheelStep(p, k, true, ref, -0.5f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        kicked += pwm == WHEEL_PWM_MAX;
+    }
+    CHECK(kicked > 0);
+    PID q = make_new(); WheelKick kq(kick_cfg());                     // la otra rueda, hacia atras, arrastrada adelante
+    int kicked_back = 0;
+    for (uint32_t t = 0; t < 400; t += STEP_MS)
+        kicked_back += wheelStep(q, kq, true, -ref, 0.6f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX)
+                       == -WHEEL_PWM_MAX;
+    CHECK(kicked_back > 0);
+    // girando bien en el sentido pedido (aunque lento respecto de la referencia): sin impulso, lo maneja el PID
+    PID r = make_new(); WheelKick kr(kick_cfg());
+    for (uint32_t t = 0; t < 600; t += STEP_MS)
+        CHECK(wheelStep(r, kr, true, ref, 0.8f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX) != WHEEL_PWM_MAX);
+    // impulso de giro de ROS (2,0 rad/s): las ruedas piden +-3,84 rad/s, el impulso por rueda igual en su sentido
+    const float ref2 = 2.0f * 0.1775f / 0.0925f;
+    PID a = make_new(), b = make_new(); WheelKick ka(kick_cfg()), kb(kick_cfg());
+    bool both = false;
+    for (uint32_t t = 0; t < 400; t += STEP_MS) {
+        int pa = wheelStep(a, ka, true, ref2, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        int pb = wheelStep(b, kb, true, -ref2, 0.0f, DT, t, REF_ZERO, (float)WHEEL_PID_OUT_MAX, WHEEL_PWM_MAX);
+        both = both || (pa == WHEEL_PWM_MAX && pb == -WHEEL_PWM_MAX);
+    }
+    CHECK(both);
+}
+
 static void test_kick_sin_impulso_si_gira_o_esta_apagado() {
     PID p = make_new(); WheelKick k(kick_cfg());
     for (uint32_t t = 0; t < 1000; t += STEP_MS)                     // girando normalmente (piso)
@@ -345,6 +378,7 @@ int main() {
     test_kick_deshabilitado_corta_en_el_acto();
     test_kick_giros_y_sentidos();
     test_kick_sin_impulso_si_gira_o_esta_apagado();
+    test_kick_giro_en_el_lugar_rueda_arrastrada_hacia_atras();
     std::printf("%d/%d comprobaciones OK\n", g_count - g_fail, g_count);
     return g_fail ? 1 : 0;
 }

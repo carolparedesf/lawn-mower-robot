@@ -8,7 +8,7 @@
 
 struct WheelKickConfig {
     bool     enabled;
-    float    stuck_rads;      // |w| < esto = trabada
+    float    stuck_rads;      // avance en el sentido pedido (w * sentido) < esto = trabada
     uint32_t stuck_ms;        // trabada este tiempo -> impulso
     uint32_t kick_ms;         // duracion maxima del impulso
     float    moving_rads;     // gira a min(esto, |ref|) en el sentido pedido -> fin del impulso
@@ -37,7 +37,9 @@ public:
         if (!cfg_.enabled || dir == 0) { reset(); return 0; }
         if (dir != dir_) { reset(); dir_ = dir; }            // otro sentido pedido: otra deteccion
 
-        const bool stuck = fabsf(meas) < cfg_.stuck_rads;
+        // Trabada = no avanza en el sentido pedido. En un giro en el lugar la otra rueda puede arrastrarla hacia atras
+        // (|w| grande pero en contra): con |w| < umbral eso no contaba como trabada y no habia impulso.
+        const bool stuck = meas * dir < cfg_.stuck_rads;
         const float exit_speed = fminf(cfg_.moving_rads, fabsf(ref));
         const bool moving = meas * dir >= exit_speed;
 
