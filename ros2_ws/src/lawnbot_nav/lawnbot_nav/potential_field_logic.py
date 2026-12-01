@@ -4,7 +4,9 @@ No es un planificador: toma la orden del algoritmo activo (v, w nominal) y la co
 obstaculos cercanos. Reglas de seguridad:
   - nunca crea movimiento: con orden nominal (0, 0) devuelve (0, 0);
   - nunca aumenta la velocidad lineal (v_out <= v_nom) ni retrocede por su cuenta (marcha atras: se deja pasar igual);
-  - el giro agregado se limita a `max_turn` (o al nominal si era mayor).
+  - el giro agregado se limita a `max_turn` (o al nominal si era mayor);
+  - un giro en el lugar (|v| < min_command) pasa SIN cambios: girar no acerca el robot a nada, y restarle giro lo dejaria
+    por debajo del minimo que gira en el pasto (1,4 rad/s, y el impulso de giro de 2,0 al empezar).
 Detecta el minimo local por falta de progreso: obstaculos cerca y el robot no avanza `stall_min_progress` en
 `stall_window_s`. Entonces avisa y CEDE el control `yield_s` (deja de publicar; manda el algoritmo de abajo).
 """
@@ -49,6 +51,19 @@ def sonar_point(mount: Tuple[float, float, float], rng: float) -> Point:
     return x + rng * math.cos(yaw), y + rng * math.sin(yaw)
 
 
+def to_frame(pose, pt: Point) -> Point:
+    """Punto del robot (base) a un frame fijo (odom) con la pose del robot en ese frame (x, y, yaw)."""
+    c, s = math.cos(pose.yaw), math.sin(pose.yaw)
+    return pose.x + c * pt[0] - s * pt[1], pose.y + s * pt[0] + c * pt[1]
+
+
+def to_base(pose, pt: Point) -> Point:
+    """Punto de un frame fijo (odom) al robot (base) con la pose actual."""
+    c, s = math.cos(pose.yaw), math.sin(pose.yaw)
+    dx, dy = pt[0] - pose.x, pt[1] - pose.y
+    return c * dx + s * dy, -s * dx + c * dy
+
+
 def repulsion(obstacles: List[Point], p: PFParams) -> Tuple[float, float, float]:
     """(rx, ry, cercano): repulsion total en el cuerpo (norma <= 1) y la distancia al obstaculo mas cercano."""
     rx = ry = 0.0
@@ -81,6 +96,7 @@ class PFCore:
         self.yield_until = -math.inf
         self.alert: Optional[str] = None
         self.influenced = False
+        self.force: Tuple[float, float] = (0.0, 0.0)   # ultima repulsion resultante (base_footprint, norma <= 1)
 
     def update(self, now: float, nominal: Optional[Tuple[float, float]], obstacles: List[Point],
                pose: Optional[Point]) -> Optional[Tuple[float, float]]:
@@ -97,6 +113,7 @@ class PFCore:
         v, w = nominal
         rx, ry, nearest = repulsion(obstacles, p)
         self.influenced = nearest < p.influence_distance
+        self.force = (rx, ry)
 
         self._detect_stall(now, v, pose)
         if self.alert:                       # recien detectado: ceder desde ya
@@ -104,6 +121,8 @@ class PFCore:
 
         if abs(v) < 1e-9 and abs(w) < 1e-9:
             return 0.0, 0.0
+        if abs(v) < p.min_command:
+            return v, w                      # giro en el lugar: tal cual (impulso de giro incluido)
         v_out = v
         if v > 0.0:
             v_out = v * max(0.0, 1.0 + p.slow_gain * min(0.0, rx))

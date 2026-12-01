@@ -12,6 +12,9 @@ MQTT -> ROS:
   robot/cmd/auto_cut -> /blade/auto_cut (Bool a 4 Hz; payload {"enabled": bool}; arranca en true). Interruptor "Cortar en
                         automatico" de la app: blade_controller pide la cuchilla en auto_random / auto_parallel y la
                         bordeadora en auto_perimeter mientras sea true (sujeto a todas sus condiciones)
+  robot/cmd/potential_field -> /potential_field/enable (Bool, una vez por pedido; payload {"enabled": bool}). Interruptor
+                        "Esquivar obstaculos (campo potencial)" de la app: actua solo en auto_random / auto_parallel.
+                        El nodo arranca apagado; su estado real vuelve en robot/status.potential_field
   robot/cmd/global_mode -> /global_mode_request (String "gps" | "test"; payload {"mode": ...}; ver global_mode_cmd.py).
                         Pasa el submodo a "stop": el usuario vuelve a elegirlo
 ROS -> MQTT:
@@ -27,6 +30,8 @@ ROS -> MQTT:
   robot/status.gps   <- {"mode", "sats" (usados), "hdop", "eph" [m], "quality": good/fair/bad} de gpsd (gpsd_stream.py)
   robot/status.estop <- true mientras se recuerde un e-stop: un 'lifted' (/robot/events) o un /estop true, hasta que se
                         publique /estop false (estop_latch.py)
+  robot/status.potential_field <- /potential_field/status ("off" | "waiting_mode" | "on" | "avoiding" | "yield"; se omite si
+                        esta viejo o el nodo no corre)
   robot/status.auto_cut <- el estado del interruptor "Cortar en automatico" (true por defecto)
   robot/status.global_mode <- /nav/global_mode ("gps" | "test"); robot/status.test_area <- {"width","length"} en modo prueba
   robot/status.alert <- tambien /robot/events (lifted, low_battery...) por unos segundos si no hay alerta de seguridad
@@ -58,7 +63,7 @@ try:
     import fused_position
     import global_mode_cmd
     import gpsd_stream
-    from actuator_relay import ActuatorRelay, mode_allows_actuators, parse_auto_cut
+    from actuator_relay import ActuatorRelay, mode_allows_actuators, parse_auto_cut, parse_enabled
     from estop_latch import EstopLatch, is_release_command
     from move_mapping import twist_from_dir
     from status_alert import pick_alert
@@ -77,6 +82,7 @@ BATTERY_MIN_VALID_V = 1.0   # el firmware publica 0 V si el INA228 no esta conec
 ENABLE_PERIOD_S = 0.25      # los pedidos de encendido se republican a 4 Hz; blade_controller los vence a los 2 s
 BLADE_STATUS_STALE_S = 3.0  # /blade/status se publica a >= 1 Hz
 MOTOR_CMD_STALE_S = 1.0     # /cutter/cmd viejo = el motor no esta corriendo
+PF_STATUS_STALE_S = 3.0     # /potential_field/status se publica cada 1 s
 
 LATCHED = QoSProfile(
     history=HistoryPolicy.KEEP_LAST, depth=1,
@@ -100,6 +106,7 @@ class RobotBridge(Node):
         self.trimmer_enable_pub = self.create_publisher(Bool, 'trimmer/enable', 10)
         self.force_cut_pub = self.create_publisher(Bool, 'blade/force_cut', 10)
         self.auto_cut_pub = self.create_publisher(Bool, 'blade/auto_cut', 10)
+        self.pf_enable_pub = self.create_publisher(Bool, 'potential_field/enable', 10)
         # Volatil a proposito: un pedido viejo no reactiva el modo prueba si mode_manager se reinicia
         self.global_mode_pub = self.create_publisher(String, 'global_mode_request', 10)
 
@@ -115,6 +122,7 @@ class RobotBridge(Node):
         self.create_subscription(Float32, 'cutter/cmd', lambda m: self.on_motor_cmd('cutter', m), 10)
         self.create_subscription(Float32, 'trimmer/cmd', lambda m: self.on_motor_cmd('trimmer', m), 10)
         self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
+        self.create_subscription(String, 'potential_field/status', self.on_pf_status, 10)
         self.create_subscription(PolygonStamped, 'geofence/test_area', self.on_test_area, LATCHED)
 
         # Estado
@@ -134,6 +142,7 @@ class RobotBridge(Node):
         self.geofence_points = []
         self.relay = ActuatorRelay()            # arranca apagado
         self.auto_cut = True                    # "Cortar en automatico": prendido por defecto
+        self.pf_status, self.pf_status_time = None, 0.0   # /potential_field/status (lo manda el nodo cada 1 s)
         self.motor_cmd = {}                     # motor -> (duty publicado, instante)
 
         # MQTT
@@ -192,6 +201,7 @@ class RobotBridge(Node):
         client.subscribe("robot/cmd/estop", qos=1)
         client.subscribe("robot/cmd/global_mode", qos=1)
         client.subscribe("robot/cmd/auto_cut", qos=1)
+        client.subscribe("robot/cmd/potential_field", qos=1)
 
     def on_message(self, client, userdata, msg):
         try:
@@ -233,6 +243,14 @@ class RobotBridge(Node):
                 self.get_logger().info(f"Cortar en automatico: {'si' if enabled else 'no'}")
                 self.publish_enables()
                 self.publish_status()
+
+        elif msg.topic == "robot/cmd/potential_field":
+            enabled = parse_enabled(payload)
+            if enabled is None:
+                self.get_logger().info(f"robot/cmd/potential_field ignorado: {payload!r} (se espera {{\"enabled\": bool}})")
+            else:
+                self.get_logger().info(f"Campo potencial: {'activado' if enabled else 'desactivado'}")
+                self.pf_enable_pub.publish(Bool(data=enabled))
 
         elif msg.topic == "robot/cmd/global_mode":
             mode = global_mode_cmd.parse_command(payload)
@@ -297,6 +315,12 @@ class RobotBridge(Node):
         self.global_mode = msg.data
         if changed:
             self.get_logger().info(f"modo global: {msg.data}")
+            self.publish_status()
+
+    def on_pf_status(self, msg):
+        changed = msg.data != self.pf_status
+        self.pf_status, self.pf_status_time = msg.data, time.monotonic()
+        if changed:
             self.publish_status()
 
     def on_test_area(self, msg):
@@ -393,6 +417,8 @@ class RobotBridge(Node):
         status["trimmer"] = trimmer
         status["force_cut"] = force_cut
         status["auto_cut"] = self.auto_cut
+        if self.pf_status is not None and now - self.pf_status_time <= PF_STATUS_STALE_S:
+            status["potential_field"] = self.pf_status
         status["blade_running"] = self.motor_running("cutter")
         status["trimmer_running"] = self.motor_running("trimmer")
         if self.blade_status is not None and now - self.blade_status_time <= BLADE_STATUS_STALE_S:

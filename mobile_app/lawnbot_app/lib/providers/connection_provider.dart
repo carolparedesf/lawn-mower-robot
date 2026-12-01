@@ -14,6 +14,9 @@ String modePayload(String mode) => jsonEncode({'mode': mode});
 /// Payload of robot/cmd/global_mode: "gps" or "test".
 String globalModePayload(String mode) => jsonEncode({'mode': mode});
 
+/// Payload of robot/cmd/potential_field ("Esquivar obstáculos").
+String potentialFieldPayload(bool enabled) => jsonEncode({'enabled': enabled});
+
 /// Payload of robot/cmd/estop. The bridge only accepts the release.
 String estopReleasePayload() => jsonEncode({'active': false});
 
@@ -160,6 +163,17 @@ class ConnectionProvider extends ChangeNotifier {
     _publish(
       MqttConfig.topicCmdGlobalMode,
       globalModePayload(mode),
+      qos: MqttQos.atLeastOnce,
+    );
+  }
+
+  /// Obstacle avoidance by potential field on/off (robot/cmd/potential_field,
+  /// QoS 1). It only acts in auto_random and auto_parallel; the switch shows
+  /// what the robot reports.
+  void setPotentialField(bool enabled) {
+    _publish(
+      MqttConfig.topicCmdPotentialField,
+      potentialFieldPayload(enabled),
       qos: MqttQos.atLeastOnce,
     );
   }

@@ -108,8 +108,8 @@ class Path:
 
 
 class Marker:
-    ADD, DELETEALL, LINE_STRIP, SPHERE_LIST = 0, 3, 4, 7
-    CYLINDER, LINE_LIST = 3, 5
+    ADD, DELETE, DELETEALL, LINE_STRIP, SPHERE_LIST = 0, 2, 3, 4, 7
+    ARROW, CYLINDER, LINE_LIST = 0, 3, 5
 
     def __init__(self):
         self.header = Header()

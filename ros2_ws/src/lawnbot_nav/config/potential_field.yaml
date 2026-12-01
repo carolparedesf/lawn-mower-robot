@@ -1,4 +1,5 @@
 # Evasion por campo de potencial. Arranca APAGADO; activarlo (solo tiene efecto en auto_parallel y auto_random):
+#   app: pestana Modo, interruptor "Esquivar obstaculos (campo potencial)" (robot/cmd/potential_field -> bridge)
 #   ros2 service call /potential_field/set_enabled std_srvs/srv/SetBool "{data: true}"
 #   ros2 topic pub --once /potential_field/enable std_msgs/msg/Bool "{data: true}"
 potential_field:
@@ -6,9 +7,9 @@ potential_field:
     rate_hz: 20.0
     output_topic: cmd_vel_potential_field    # twist_mux, prioridad 60
     enabled: false
-    use_vision: false                        # camara sin calibrar: solo sonares
-    vision_topic: vision/obstacles           # PoseArray en base_footprint
-    vision_timeout: 0.5
+    use_vision: true                         # sonares + /vision/obstacles; sin vision (vision:=false) sigue solo con sonares
+    vision_topic: vision/obstacles           # PoseArray en base_footprint (se anclan en progress_frame al recibirlos)
+    vision_timeout: 2.0                      # s: la vision publica a ~1 Hz
     sensor_timeout: 1.0
     nominal_timeout: 0.5
     nominal_topics_parallel: ['cmd_vel_waypoint', 'cmd_vel_parallel']

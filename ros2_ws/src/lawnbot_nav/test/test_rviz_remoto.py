@@ -35,6 +35,7 @@ class Config(unittest.TestCase):
             '/geofence/polygon': 'rviz_default_plugins/Polygon',
             '/geofence/margin': 'rviz_default_plugins/Polygon',
             '/geofence/test_area': 'rviz_default_plugins/Polygon',
+            '/potential_field/force': 'rviz_default_plugins/Marker',
             '/follower/path': 'rviz_default_plugins/Path',
             '/coverage/markers': 'rviz_default_plugins/MarkerArray',
             '/vision/obstacles': 'rviz_default_plugins/PoseArray',

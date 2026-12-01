@@ -1165,8 +1165,8 @@ def run_blade():
     check(cm.pubs['coverage/cell_passes'].last.data == -1, 'shutdown de coverage_map: pasadas desconocidas (-1)')
 
 
-def run_bridge_actuators():
-    print('\n[9] bridge: robot/cmd/actuator -> /cutter/enable, /trimmer/enable, /blade/force_cut  (+ vision_stub)')
+def _make_bridge():
+    """RobotBridge real (bridge/bridge.py) sobre la capa de ROS falsa, con MQTT de mentira y sin hilos."""
     import importlib.util
     import threading
     import types as _types
@@ -1216,6 +1216,12 @@ def run_bridge_actuators():
         b = make(mod.RobotBridge)
     finally:
         threading.Thread = real_thread
+    return b, mod
+
+
+def run_bridge_actuators():
+    print('\n[9] bridge: robot/cmd/actuator -> /cutter/enable, /trimmer/enable, /blade/force_cut  (+ vision_stub)')
+    b, mod = _make_bridge()
 
     by_name = lambda name: [cb for _, cb in b.timers if getattr(cb, '__name__', '') == name][0]   # noqa: E731
     enable_tick, status_tick = by_name('publish_enables'), by_name('publish_status')
@@ -1399,7 +1405,8 @@ def run_potential_field():
     mux_cfg = yaml.safe_load(open(os.path.join(cfg_dir, 'twist_mux.yaml')))['twist_mux']['ros__parameters']['topics']
     check(mux_cfg['potential_field']['priority'] == 60 and mux_cfg['waypoints']['priority'] == 50
           and mux_cfg['manual']['priority'] > 60, 'twist_mux: potential_field en 60, sobre waypoints (50) y bajo manual')
-    check(pf_cfg['enabled'] is False and pf_cfg['use_vision'] is False, 'potential_field.yaml: apagado y sin vision por defecto')
+    check(pf_cfg['enabled'] is False and pf_cfg['use_vision'] is True,
+          'potential_field.yaml: apagado por defecto; con vision (sin camara sigue solo con los sonares)')
 
     robot_node = make(FakeRobot, **dict(room, x=3.0, y=2.0))
     rw = make(RandomWalk, **dict(rw_cfg, seed=5, edge_distance=1.0))
@@ -1555,8 +1562,11 @@ def run_potential_field():
     from lawnbot_nav.safety_logic import merge_alerts
     check(merge_alerts('none', {'pf': ('local_minimum', 0.1)}) == 'local_minimum', 'el gate reconoce la alerta local_minimum')
 
-    # vision: apagada por defecto, y con use_vision los obstaculos de /vision/obstacles tambien frenan
-    check('vision/obstacles' not in pf.subs, 'use_vision=false: no escucha /vision/obstacles')
+    # vision: prendida por defecto (escucha /vision/obstacles); con use_vision=false no la escucha
+    check('vision/obstacles' in pf.subs, 'use_vision=true (por defecto): escucha /vision/obstacles')
+    pn = make(PotentialField, **dict(pf_cfg, use_vision=False, enabled=True))
+    pn.subs['nav/active_mode'](R.String('auto_random'))
+    check('vision/obstacles' not in pn.subs, 'use_vision=false: no escucha /vision/obstacles')
     pv = make(PotentialField, **dict(pf_cfg, use_vision=True, enabled=True))
     pv.subs['nav/active_mode'](R.String('auto_random'))
     for s_ in ('left', 'center', 'right'):
@@ -3402,6 +3412,192 @@ def run_auto_cut():
           'nav.launch.py lanza lawnbot_hardware (cutting_motors + tfmini); hardware:=false lo apaga')
 
 
+def run_potential_field_app():
+    print('\n[28] campo potencial desde la app: bridge, modos, vision anclada, flecha en RViz e impulsos')
+    import json as _json
+    import yaml
+    from types import SimpleNamespace
+    from lawnbot_nav.fake_robot import FakeRobot
+    from lawnbot_nav.geofence_logic import signed_distance
+    from lawnbot_nav.potential_field import PotentialField
+    from lawnbot_nav.random_walk import RandomWalk
+    from lawnbot_nav.random_walk_logic import TURN
+    from lawnbot_nav.safety_gate import SafetyGate
+    cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
+    load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
+    pf_cfg = dict(load('potential_field.yaml', 'potential_field'), **load('robot_geometry.yaml', '/**'))
+    check(pf_cfg['enabled'] is False and pf_cfg['use_vision'] is True and pf_cfg['vision_timeout'] == 2.0,
+          'potential_field.yaml: apagado por defecto, use_vision true y vision_timeout 2,0 s (la vision va a 1 Hz)')
+
+    # ── app -> bridge -> nodo -> robot/status ──
+    b, _ = _make_bridge()
+    pf = make(PotentialField, **pf_cfg)
+    pf_tick, idle_status = pf.timer(0.05), pf.timer(1.0)
+    mqtt = lambda topic, payload: b.on_message(None, None, SimpleNamespace(topic=topic, payload=_json.dumps(payload).encode()))   # noqa: E731
+
+    def relay_status():
+        idle_status()
+        for m in pf.pubs['potential_field/status'].sent[-1:]:
+            b.subs['potential_field/status'](m)
+        b.publish_status()
+        st = [p for p in b.mqtt.published if p[0] == 'robot/status']
+        return _json.loads(st[-1][1])
+
+    R.advance(1.1)
+    check(relay_status().get('potential_field') == 'off', 'arranca apagado: robot/status.potential_field = off')
+    mqtt('robot/cmd/potential_field', {'enabled': True})
+    pf.subs['potential_field/enable'](b.pubs['potential_field/enable'].last)
+    R.advance(1.1)
+    check(pf.enabled and relay_status().get('potential_field') == 'waiting_mode',
+          'interruptor de la app -> /potential_field/enable: activado (waiting_mode fuera de los modos)')
+
+    # ── solo en auto_random y auto_parallel ──
+    sonar = {'left': 1.5, 'center': 1.5, 'right': 1.5}
+    pose = {'x': 0.0, 'y': 0.0}
+
+    def feed(mode, seconds, nominal=(0.3, 0.0), nominal_topic='cmd_vel_random', vision=None):
+        out = []
+        for _ in range(int(round(seconds / 0.05))):
+            R.advance(0.05)
+            R.set_pose('odom', 'base_footprint', pose['x'], pose['y'])
+            pf.subs['nav/active_mode'](R.String(mode))
+            for s_, r in sonar.items():
+                key = f'sonar_filtered/{s_}' if f'sonar_filtered/{s_}' in pf.subs else f'sonar/{s_}'
+                if key in pf.subs:
+                    pf.subs[key](R.Range(r))
+            if nominal_topic in pf.subs:
+                tw = R.Twist()
+                tw.linear.x, tw.angular.z = nominal
+                pf.subs[nominal_topic](tw)
+            n0 = len(pf.pubs['cmd_vel_potential_field'].sent)
+            pf_tick()
+            out += [(m.linear.x, m.angular.z) for m in pf.pubs['cmd_vel_potential_field'].sent[n0:]]
+        return out
+
+    sonar['center'] = 0.45                                       # obstaculo de frente a 0,45 m
+    check(feed('manual', 1.0) == [], 'manual: no publica nada (manda el joystick)')
+    check(feed('auto_perimeter', 1.0, nominal_topic='cmd_vel_perimeter') == [], 'auto_perimeter: no publica nada')
+    out = feed('auto_random', 1.0)
+    check(out and out[-1][0] < 0.3 and out[-1][1] != 0.0,
+          f'auto_random: corrige la orden con el sonar (0,30 -> {out[-1][0]:.2f} m/s, giro {out[-1][1]:+.2f})')
+    out = feed('auto_parallel', 1.0, nominal_topic='cmd_vel_waypoint')
+    check(out and out[-1][0] < 0.3, 'auto_parallel: tambien (sobre la orden del seguidor)')
+    force = pf.pubs['potential_field/force'].last
+    check(force.type == R.Marker.ARROW and force.action == R.Marker.ADD and force.header.frame_id == 'base_footprint'
+          and force.points[1].x < 0.0, 'flecha en /potential_field/force (RViz): la repulsion empuja hacia atras')
+    check(relay_status().get('potential_field') == 'avoiding', '   robot/status.potential_field = avoiding')
+    sonar['center'] = 1.5
+    out = feed('auto_random', 1.0)
+    check(out[-1] == (0.3, 0.0) and pf.pubs['potential_field/force'].last.action == R.Marker.DELETE,
+          '   sin obstaculos: la orden pasa igual y la flecha se borra')
+
+    # ── vision: anclada en odom, hasta 2 s; sin vision sigue con los sonares ──
+    va = R.PoseArray()
+    va.header.frame_id = 'base_footprint'
+    obstacle = R.Pose()
+    obstacle.position.x, obstacle.position.y = 0.70, 0.0         # la camara ve algo 0,70 m adelante
+    va.poses = [obstacle]
+    feed('auto_random', 0.1)
+    pf.subs['vision/obstacles'](va)
+    out0 = feed('auto_random', 0.1)
+    pose['x'] = 0.25                                             # avanzo 0,25 m sin otro dato de la camara
+    out1 = feed('auto_random', 1.4)
+    check(out0[-1][0] < 0.3 and out1[-1][0] < out0[-1][0],
+          f'vision: el obstaculo de la camara frena ({out0[-1][0]:.2f}) y, anclado en odom, frena mas al acercarse '
+          f'sin otro dato ({out1[-1][0]:.2f} a 1,5 s)')
+    out2 = feed('auto_random', 1.0)
+    check(out2[-1] == (0.3, 0.0), '   pasados 2 s sin vision (vision_timeout) se ignora y sigue con los sonares')
+    pose['x'] = 0.0
+
+    # ── apagado en vivo ──
+    mqtt('robot/cmd/potential_field', {'enabled': False})
+    pf.subs['potential_field/enable'](b.pubs['potential_field/enable'].last)
+    out = feed('auto_random', 0.3)
+    after = feed('auto_random', 1.0)
+    check(all(v == (0.0, 0.0) for v in out) and after == [] and relay_status().get('potential_field') == 'off',
+          'apagado desde la app: ceros, deja de publicar (manda el algoritmo) y robot/status = off')
+
+    # ── lazo cerrado: random_walk con impulsos + campo potencial + twist_mux + safety_gate ──
+    field = load('sim_field.yaml', 'fake_robot')
+    robot_node = make(FakeRobot, **dict(field, x=15.0, y=15.0, yaw=0.0))
+    boost = dict(auto_start_boost=True, auto_start_boost_speed=0.5, auto_start_boost_time=0.8,
+                 auto_turn_boost=True, auto_turn_boost_speed=2.0, auto_turn_boost_time=0.6)
+    rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), seed=4, linear=0.3, **boost))
+    pf2 = make(PotentialField, **dict(pf_cfg, enabled=True))
+    gate = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
+    fake_tick, sensors_tick = robot_node.timer(0.02), robot_node.timer(0.2)
+    rw_tick, pf_tick2, gate_tick = rw.timer(0.05), pf2.timer(0.05), gate.timer(0.05)
+    fence = [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
+    rw.subs['geofence/polygon'](_polygon(fence))
+    st = {'sent': {}, 'next_s': 0.0, 'next_c': R.MONO['t'], 'mode_t': -1, 'gap': 99.0, 'pf_last': -1e9, 'pf_msg': None,
+          'rw_msg': None, 'log': [], 'pf_used': 0}
+
+    def new(pub, key):
+        o = pub.sent[st['sent'].get(key, 0):]
+        st['sent'][key] = len(pub.sent)
+        return o
+
+    def step():
+        R.advance(0.02)
+        t = R.MONO['t']
+        r = robot_node.robot
+        R.set_pose('odom', 'base_footprint', r.x, r.y, r.yaw)
+        if int(t) != st['mode_t']:
+            st['mode_t'] = int(t)
+            for n in (rw, pf2, gate):
+                n.subs['nav/active_mode'](R.String('auto_random'))
+            rw.subs['geofence/status'](R.String('OK'))
+        fake_tick()
+        if t >= st['next_s']:
+            st['next_s'] = t + 0.2
+            sensors_tick()
+            for name, pub in list(robot_node.sonar_pubs.items()) + list(robot_node.bumper_pubs.items()):
+                topic = f'sonar/{name}' if name in robot_node.sonar_pubs else name
+                for m in new(pub, topic):
+                    for n in (rw, pf2, gate):
+                        if topic in n.subs:
+                            n.subs[topic](m)
+            if 'geofence/distance_to_edge' in rw.subs:
+                rw.subs['geofence/distance_to_edge'](R.Float32(signed_distance((r.x, r.y), fence)))
+        if t >= st['next_c']:
+            st['next_c'] += 0.05
+            rw_tick()
+            for m in new(rw.pubs['nav/start_boost'], 'boost'):
+                gate.subs['nav/start_boost'](m)
+            for m in new(rw.pubs['cmd_vel_random'], 'rw'):
+                st['rw_msg'] = m
+                if 'cmd_vel_random' in pf2.subs:
+                    pf2.subs['cmd_vel_random'](m)
+            pf_tick2()
+            for m in new(pf2.pubs['cmd_vel_potential_field'], 'pf'):
+                st['pf_msg'], st['pf_last'] = m, t
+            # twist_mux: prioridad 60 (campo) sobre 10 (random) mientras el campo no venza (0,5 s)
+            use_pf = st['pf_msg'] is not None and t - st['pf_last'] <= 0.5
+            m = st['pf_msg'] if use_pf else st['rw_msg']
+            st['pf_used'] += use_pf
+            if m is not None:
+                gate.subs['cmd_vel_mux'](m)
+            n0 = len(gate.pubs['cmd_vel'].sent)
+            gate_tick()
+            for o in gate.pubs['cmd_vel'].sent[n0:]:
+                robot_node.subs['cmd_vel'](o)
+                st['log'].append((t, rw.core.state, o.linear.x, o.angular.z, pf2.core.influenced))
+        st['gap'] = min(st['gap'], robot_node.world.distance((r.x, r.y)))
+
+    for _ in range(int(180.0 / 0.02)):
+        step()
+    log = st['log']
+    turn_starts = [i for i in range(1, len(log)) if log[i][1] == TURN and log[i - 1][1] != TURN]
+    turn_ok = sum(1 for i in turn_starts if abs(abs(log[i][3]) - 2.0) < 1e-9)
+    check(st['pf_used'] > 0.8 * len(log), f'el campo potencial manda en el mux ({st["pf_used"]} de {len(log)} ciclos)')
+    check(turn_starts and turn_ok == len(turn_starts),
+          f'impulso de giro a traves del campo: los {len(turn_starts)} giros empiezan a 2,0 rad/s en /cmd_vel')
+    check(any(abs(v - 0.5) < 1e-9 for _, _, v, _, _ in log), '   y el impulso de arranque (0,5) tambien llega a /cmd_vel')
+    check(any(inf for *_, inf in log), '   el campo actuo cerca de paredes u obstaculos')
+    check(st['gap'] > 0.03 and max(v for _, _, v, _, _ in log) <= 0.5 + 1e-9,
+          f'   safety_gate sigue frenando: nunca toca nada (minimo {st["gap"]:.2f} m) y nunca pasa de 0,5')
+
+
 if __name__ == '__main__':
     run_geofence_datum()
     run_geofence_navsat()
@@ -3432,4 +3628,5 @@ if __name__ == '__main__':
     run_global_mode()
     run_start_boost()
     run_auto_cut()
+    run_potential_field_app()
     print(f"\n{CHECKS['ok']} comprobaciones OK")

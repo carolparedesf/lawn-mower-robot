@@ -66,6 +66,7 @@ class EstopFlow(unittest.TestCase):
         fake.motor_cmd = {}
         fake.global_mode, fake.test_area = 'gps', None
         fake.auto_cut = True
+        fake.pf_status, fake.pf_status_time = None, 0.0
         fake.sim_datum = None
         fake.position = fused_position.PositionSelector()
         fake.gps = gpsd_stream.GpsdState()

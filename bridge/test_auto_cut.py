@@ -62,6 +62,7 @@ class BridgeTests(unittest.TestCase):
         f.relay, f.motor_cmd, f.sim_datum = ActuatorRelay(), {}, None
         f.position, f.gps = fused_position.PositionSelector(), gpsd_stream.GpsdState()
         f.global_mode, f.test_area, f.auto_cut = 'gps', None, True
+        f.pf_status, f.pf_status_time = None, 0.0
         f.mqtt = SimpleNamespace(publish=lambda topic, payload, **kw: published.append((topic, json.loads(payload))))
         return f, pubs, published
 
@@ -88,3 +89,35 @@ class BridgeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_ROS, 'rclpy/paho no disponibles')
+class PotentialFieldBridgeTests(unittest.TestCase):
+    """robot/cmd/potential_field -> /potential_field/enable y robot/status.potential_field."""
+
+    def make(self):
+        f, pubs, published = BridgeTests.make(self)
+        pubs['pf'] = []
+        f.pf_enable_pub = SimpleNamespace(publish=lambda m: pubs['pf'].append(m.data))
+        f.on_pf_status = RobotBridge.on_pf_status.__get__(f)
+        return f, pubs, published
+
+    def msg(self, payload):
+        return SimpleNamespace(topic='robot/cmd/potential_field', payload=json.dumps(payload).encode())
+
+    def test_activar_y_desactivar(self):
+        f, pubs, _ = self.make()
+        f.on_message(None, None, self.msg({'enabled': True}))
+        f.on_message(None, None, self.msg({'enabled': False}))
+        f.on_message(None, None, self.msg({'enabled': 'si'}))                # invalido: nada
+        self.assertEqual(pubs['pf'], [True, False])
+
+    def test_estado_en_robot_status(self):
+        f, _, published = self.make()
+        f.publish_status()
+        self.assertNotIn('potential_field', published[-1][1])                # sin dato del nodo: se omite
+        f.on_pf_status(SimpleNamespace(data='avoiding'))
+        self.assertEqual(published[-1][1]['potential_field'], 'avoiding')
+        f.pf_status_time -= 5.0                                               # viejo
+        f.publish_status()
+        self.assertNotIn('potential_field', published[-1][1])

@@ -4,6 +4,7 @@
 # (robot_state_publisher). Las mallas salen de mow_simplified compilado en la laptop.
 # Fixed Frame: map (ekf_global publica map -> odom). Cambiarlo a odom para ver solo la odometria local (sin saltos del
 # GPS) o si ekf_global no corre. Sin la camara a proposito: por WiFi satura la red y la CPU de la Pi.
+# Campo potencial (app: Esquivar obstaculos): la repulsion resultante como flecha naranja en el robot mientras actua.
 # MODO PRUEBA (app: Prueba): el rectangulo local se ve en naranja (/geofence/test_area, en odom). Sin GPS conviene Fixed Frame odom.
 # Los topics de alta frecuencia se piden best effort (no reenvia lo perdido por WiFi); los latched, transient local.
 Panels:
@@ -171,6 +172,17 @@ Visualization Manager:
         Value: /coverage/markers
         Depth: 1
         Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+      Value: true
+    - Class: rviz_default_plugins/Marker
+      Name: Campo potencial - fuerza resultante (/potential_field/force)
+      Enabled: true
+      Namespaces: {}
+      Topic:
+        Value: /potential_field/force
+        Depth: 5
+        Durability Policy: Volatile
         Reliability Policy: Reliable
         History Policy: Keep Last
       Value: true

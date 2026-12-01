@@ -86,6 +86,7 @@ class BridgeFlowTests(unittest.TestCase):
         f.position, f.gps = fused_position.PositionSelector(), gpsd_stream.GpsdState()
         f.global_mode, f.test_area = 'gps', None
         f.auto_cut = True
+        f.pf_status, f.pf_status_time = None, 0.0
         f.mqtt = SimpleNamespace(publish=lambda topic, payload, **kw: published.append((topic, json.loads(payload))))
         return f, calls, published
 

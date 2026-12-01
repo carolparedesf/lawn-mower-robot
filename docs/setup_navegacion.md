@@ -831,7 +831,10 @@ ros2 topic echo /vision/status        # ok pasto=0.31 obstaculos=2 | sin_datos |
 
 Nodo `potential_field` (`config/potential_field.yaml`, arranca con `nav.launch.py`) que **corrige la orden del algoritmo activo** con la repulsión de los obstáculos cercanos. No planifica rutas.
 
-- **Apagado por defecto.** Se activa por servicio o por topic (solo tiene efecto en `auto_parallel` y `auto_random`; en `auto_perimeter`, `manual`, `idle` y `stop` no publica):
+- **Apagado por defecto.** Se activa desde la **app** (pestaña Modo, interruptor **"Esquivar obstáculos (campo potencial)"**, en
+  vivo: `robot/cmd/potential_field` `{"enabled": bool}` → bridge → `/potential_field/enable`; el estado vuelve en
+  `robot/status.potential_field`), o por servicio o topic. Solo tiene efecto en `auto_parallel` y `auto_random`; en
+  `auto_perimeter`, `manual`, `idle` y `stop` no publica:
   ```bash
   ros2 service call /potential_field/set_enabled std_srvs/srv/SetBool "{data: true}"
   ros2 topic pub --once /potential_field/enable std_msgs/msg/Bool "{data: true}"
@@ -840,8 +843,17 @@ Nodo `potential_field` (`config/potential_field.yaml`, arranca con `nav.launch.p
 - **Cadena:** lee la orden del algoritmo (`/cmd_vel_waypoint` y `/cmd_vel_parallel` en parallel, `/cmd_vel_random` en random), publica `/cmd_vel_potential_field` a 20 Hz, que entra a `twist_mux` con **prioridad 60** (sobre waypoints 50, bajo manual 100) y de ahí al `safety_gate`. Nunca publica en `/cmd_vel`.
   Si el nodo se cae, el mux vuelve solo al algoritmo a los 0,5 s. Al desactivarse, salir del modo o apagarse publica ceros.
 - **Reglas:** nunca crea movimiento (orden nominal 0 → 0), nunca supera la velocidad lineal nominal, no retrocede por su cuenta, y el giro agregado se limita a `max_turn` (0,6 rad/s). Obstáculo justo de frente: desempata girando hacia `tie_turn`.
+  Un **giro en el lugar pasa sin cambios** (girar no acerca el robot a nada; restarle giro lo dejaría debajo de 1,4 rad/s, que en
+  el pasto no gira). **Impulsos:** el de arranque (0,5) pasa tal cual si no hay obstáculos (nunca lo aumenta; cerca de uno lo
+  reduce) y el de giro (2,0) pasa entero; `safety_gate` los reconoce igual por `/nav/start_boost` del algoritmo y sigue frenando
+  (escenario [28]: 8 giros a 2,0 en `/cmd_vel` a través del campo, sin tocar nada).
   Sin lecturas vigentes de los tres sonares no publica (el gate frena al algoritmo por sensor viejo).
-- **Entradas:** los tres sonares (montaje `sonar_*` en el YAML; **el yaw de los sonares de las esquinas es `corner_sonar_angle_deg` (30°, provisorio), el mismo parámetro que lee `perimeter`, `coverage_map`, `fake_robot` y el URDF**) y, **solo con `use_vision: true`**, `/vision/obstacles` (`PoseArray` en `base_footprint`; en otro frame se ignora con aviso).
+- **Entradas:** los tres sonares (montaje `sonar_*` en el YAML; **el yaw de los sonares de las esquinas es `corner_sonar_angle_deg` (30°, provisorio), el mismo parámetro que lee `perimeter`, `coverage_map`, `fake_robot` y el URDF**) y, con `use_vision: true` (**por defecto**), `/vision/obstacles` (`PoseArray` en `base_footprint`; en otro frame se ignora con aviso).
+  La visión publica a ~1 Hz: cada dato vale `vision_timeout` (**2 s**) y se **ancla en `odom`** al recibirlo (con la pose de ese
+  momento), así en cada ciclo se ve donde está ahora respecto del robot y no corrido lo que avanzó (a 0,3 m/s, 0,6 m en 2 s).
+  Sin visión (`vision:=false`, sin cámara o dato viejo) sigue **solo con los sonares**.
+- **RViz:** mientras actúa publica la repulsión resultante como una **flecha naranja** en `/potential_field/force` (`Marker`,
+  `base_footprint`, 5 Hz; se borra al dejar de actuar). Está en `robot_real.rviz`.
   `vision_stub` ya publica ese topic vacío, así que el contrato existe aunque no haya cámara. Lecturas sin eco (>= `sonar_max_range` − 0,05) no son obstáculo.
 - **Mínimo local:** con obstáculos dentro de `influence_distance` y orden de avanzar, si el robot no se mueve `stall_min_progress` (0,20 m) en `stall_window_s` (6 s) avisa **`potential_field:local_minimum`** por `/nav/alert_in`
   (llega a la app en `alert`) y **cede el control** `yield_s` (4 s) para que el algoritmo de abajo (p. ej. el retroceso de `random_walk`) resuelva. El progreso se mide con la TF `odom` -> `base_footprint`; sin ella no se detecta y se avisa en el log.

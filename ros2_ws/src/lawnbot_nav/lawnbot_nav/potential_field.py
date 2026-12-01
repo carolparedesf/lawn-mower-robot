@@ -7,29 +7,39 @@ Toma la orden del algoritmo activo (/cmd_vel_waypoint, /cmd_vel_parallel o /cmd_
 repulsion de los sonares (y de /vision/obstacles solo si use_vision) y la publica con prioridad 60 en twist_mux,
 mas que la del algoritmo y menos que la manual. Si este nodo falla, el mux vuelve solo al algoritmo (timeout 0,5 s).
 La salida pasa siempre por twist_mux y safety_gate; este nodo nunca publica en /cmd_vel.
+
+Vision (use_vision, por defecto true): /vision/obstacles llega a ~1 Hz con los puntos relativos al robot. Al recibirlos se
+guardan en progress_frame (odom) y en cada ciclo se vuelven a pasar al robot con la pose actual, asi un dato de hasta
+vision_timeout (2 s) no queda corrido lo que avanzo el robot. Sin vision (o sin pose para anclarla) sigue con los sonares.
+Mientras actua publica la repulsion resultante como una flecha en /potential_field/force (Marker, base_footprint, 5 Hz).
 """
 import math
 import time
 from dataclasses import fields
 
-from geometry_msgs.msg import PoseArray, Twist
+from geometry_msgs.msg import Point, PoseArray, Twist
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Range
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool
 from tf2_ros import Buffer
+from visualization_msgs.msg import Marker
 
 from lawnbot_nav.robot_geometry import CORNER_SONAR_ANGLE_DEG, SONAR_MOUNTS, sonar_yaws
 from lawnbot_nav.active_resources import ActiveResources, Sub
 from lawnbot_nav.node_utils import spin_with_cleanup
-from lawnbot_nav.potential_field_logic import PFCore, PFParams, sonar_point
+from lawnbot_nav.potential_field_logic import PFCore, PFParams, sonar_point, to_base, to_frame
 from lawnbot_nav.sensor_cache import SONARS, SensorCache
 from lawnbot_nav.tf_utils import lookup_pose
 
 MODES = {'auto_parallel': 'nominal_topics_parallel', 'auto_random': 'nominal_topics_random'}
 MODE_STALE_S = 3.0
 STATUS_PERIOD_S = 1.0
+FORCE_PERIOD_S = 0.2           # flecha de RViz a 5 Hz (por WiFi)
+FORCE_SCALE = 0.6              # m de flecha por unidad de repulsion (norma <= 1)
+VISION_RAW_MAX_AGE_S = 0.5     # sin pose para anclar la vision, un dato relativo al robot vale como mucho esto
+
 
 
 class PotentialField(Node):
@@ -79,8 +89,10 @@ class PotentialField(Node):
         self.tf_buffer = Buffer()
         self.cache = SensorCache()
         self.nominal = {}                      # topic -> (v, w, instante)
-        self.vision = []                       # puntos (x, y) en base_frame
+        self.vision = []                       # puntos (x, y): en progress_frame si vision_anchored, si no en base_frame
+        self.vision_anchored = False
         self.vision_time = -math.inf
+        self.last_force_pub, self.force_shown = 0.0, False
         self.active_mode, self.mode_time = None, 0.0
         self.was_active, self.zeros_pending = False, 0
         self.alert_sent, self.last_alert_pub, self.last_status_pub = None, 0.0, 0.0
@@ -89,6 +101,7 @@ class PotentialField(Node):
         self.pub = self.create_publisher(Twist, gp('output_topic').value, 10)
         self.alert_pub = self.create_publisher(String, 'nav/alert_in', 10)
         self.status_pub = self.create_publisher(String, 'potential_field/status', 10)
+        self.force_pub = self.create_publisher(Marker, 'potential_field/force', 10)
         # Solo mientras esta habilitado y en un modo que lo usa (CPU de la Pi, ver active_resources.py): sonares,
         # ordenes del algoritmo, vision, TF y el timer de 20 Hz. Al activarse espera el primer dato de cada sonar.
         fast = [Sub(Range, f'{gp("sonar_topic_prefix").value}/{s}',
@@ -142,8 +155,20 @@ class PotentialField(Node):
             self.get_logger().warn(f'/vision/obstacles en frame {msg.header.frame_id!r}, se esperaba {self.base_frame!r}: se ignora',
                                    throttle_duration_sec=10.0)
             return
-        self.vision = [(p.position.x, p.position.y) for p in msg.poses]
+        points = [(p.position.x, p.position.y) for p in msg.poses]
+        pose = lookup_pose(self, self.tf_buffer, self.progress_frame, self.base_frame, self.pose_timeout)
+        self.vision_anchored = pose is not None
+        self.vision = [to_frame(pose, q) for q in points] if pose is not None else points
         self.vision_time = time.monotonic()
+
+    def vision_points(self, now, pose):
+        """Obstaculos de la vision en el robot ahora, o [] si no hay dato vigente."""
+        age = now - self.vision_time
+        if not self.use_vision or age > self.vision_timeout:
+            return []
+        if self.vision_anchored:
+            return [to_base(pose, q) for q in self.vision] if pose is not None else []
+        return list(self.vision) if age <= VISION_RAW_MAX_AGE_S else []
 
     # ── Ciclo ────────────────────────────────────────────────
 
@@ -185,12 +210,11 @@ class PotentialField(Node):
         if active:
             obstacles = self.sonar_obstacles(now)
             if obstacles is not None:
-                if self.use_vision and now - self.vision_time <= self.vision_timeout:
-                    obstacles = obstacles + self.vision
                 pose = lookup_pose(self, self.tf_buffer, self.progress_frame, self.base_frame, self.pose_timeout)
                 if pose is None and not self.warned_no_pose:
                     self.warned_no_pose = True
                     self.get_logger().warn(f'sin TF {self.progress_frame}->{self.base_frame}: no se puede detectar el minimo local')
+                obstacles = obstacles + self.vision_points(now, pose)
                 out = self.core.update(now, self.nominal_command(now), obstacles,
                                        None if pose is None else (pose.x, pose.y))
                 if out is not None:
@@ -198,13 +222,37 @@ class PotentialField(Node):
                     cmd.linear.x, cmd.angular.z = float(out[0]), float(out[1])
                     self.pub.publish(cmd)
                 self.set_alert(self.core.alert, now)
+                self.publish_force(now, out is not None)
             # sin sonares vigentes no se publica: el mux cae al algoritmo y el gate lo frena por sensor viejo
         elif self.zeros_pending > 0:
             self.zeros_pending -= 1
             self.pub.publish(Twist())
+            self.publish_force(now, False)
         self.publish_status(now, active)
         if not active and self.zeros_pending == 0:
             self.res.stop()                      # sigue el estado con idle_status a 1 Hz
+
+    def publish_force(self, now, acting):
+        """Flecha de la repulsion resultante (RViz) mientras actua; la borra al dejar de actuar."""
+        rx, ry = self.core.force
+        show = acting and math.hypot(rx, ry) > 0.02
+        if not show and not self.force_shown:
+            return
+        if show and now - self.last_force_pub < FORCE_PERIOD_S:
+            return
+        self.last_force_pub, self.force_shown = now, show
+        m = Marker()
+        m.header.frame_id = self.base_frame              # stamp 0: RViz usa la ultima TF
+        m.ns, m.id = 'potential_field', 0
+        if not show:
+            m.action = Marker.DELETE
+            self.force_pub.publish(m)
+            return
+        m.type, m.action = Marker.ARROW, Marker.ADD
+        m.points = [Point(x=0.0, y=0.0, z=0.15), Point(x=FORCE_SCALE * rx, y=FORCE_SCALE * ry, z=0.15)]
+        m.scale.x, m.scale.y, m.scale.z = 0.04, 0.08, 0.1   # cuerpo, punta (ancho, largo)
+        m.color.r, m.color.g, m.color.b, m.color.a = 1.0, 0.35, 0.0, 1.0
+        self.force_pub.publish(m)
 
     def set_alert(self, alert, now, force=False):
         if alert == self.alert_sent and not (alert and now - self.last_alert_pub >= 1.0) and not force:

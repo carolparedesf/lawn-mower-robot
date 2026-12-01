@@ -132,3 +132,60 @@ class LocalMinimum(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BoostAndVisionCompatTests(unittest.TestCase):
+    """Campo potencial con el impulso de arranque / giro y la vision anclada en odom."""
+
+    def core(self):
+        from lawnbot_nav.potential_field_logic import PFCore, PFParams
+        return PFCore(PFParams())
+
+    def test_giro_en_el_lugar_pasa_sin_cambios_aunque_haya_obstaculos(self):
+        c = self.core()
+        left = [(0.25, 0.30)]                                      # obstaculo adelante a la izquierda: repele a la derecha
+        for w in (1.5, 2.0, -1.5, -2.0):                           # giro normal e impulso de giro
+            self.assertEqual(c.update(0.0, (0.0, w), left, None), (0.0, w))
+        self.assertNotEqual(c.force, (0.0, 0.0))                   # la fuerza se calcula igual (flecha en RViz)
+
+    def test_impulso_lineal_pasa_sin_obstaculos_y_nunca_aumenta(self):
+        c = self.core()
+        self.assertEqual(c.update(0.0, (0.5, 0.0), [], None), (0.5, 0.0))
+        v, w = c.update(0.1, (0.5, 0.0), [(0.45, 0.0)], None)      # obstaculo de frente
+        self.assertLess(v, 0.5)
+        self.assertGreaterEqual(v, 0.0)
+        self.assertNotEqual(w, 0.0)                                # y desvia
+
+    def test_fuerza_expuesta(self):
+        c = self.core()
+        c.update(0.0, (0.3, 0.0), [(0.4, 0.0)], None)
+        rx, ry = c.force
+        self.assertLess(rx, 0.0)                                   # empuja hacia atras (obstaculo de frente)
+        self.assertLessEqual(math.hypot(rx, ry), 1.0 + 1e-9)
+        c.update(0.1, (0.3, 0.0), [], None)
+        self.assertEqual(c.force, (0.0, 0.0))
+
+    def test_vision_anclada_sigue_al_robot(self):
+        from lawnbot_nav.potential_field_logic import to_base, to_frame
+        from lawnbot_nav.pure_pursuit import Pose
+        p0 = Pose(2.0, 1.0, 0.5)
+        pt = (0.8, 0.1)                                            # 0,8 m adelante al recibirlo
+        anchored = to_frame(p0, pt)
+        back = to_base(p0, anchored)
+        self.assertAlmostEqual(back[0], 0.8)
+        self.assertAlmostEqual(back[1], 0.1)
+        p1 = Pose(2.0 + 0.6 * math.cos(0.5), 1.0 + 0.6 * math.sin(0.5), 0.5)   # avanzo 0,6 m (2 s a 0,3 m/s)
+        now = to_base(p1, anchored)
+        self.assertAlmostEqual(now[0], 0.2, places=6)              # ahora esta a 0,2 m, no a 0,8
+        self.assertAlmostEqual(now[1], 0.1, places=6)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_yaml(self):
+        import os
+        import yaml
+        cfg = yaml.safe_load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'config',
+                                               'potential_field.yaml')))['potential_field']['ros__parameters']
+        self.assertIs(cfg['enabled'], False)                       # apagado por defecto
+        self.assertIs(cfg['use_vision'], True)
+        self.assertEqual(cfg['vision_timeout'], 2.0)

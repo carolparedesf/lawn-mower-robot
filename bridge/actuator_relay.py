@@ -18,6 +18,11 @@ def parse_auto_cut(payload):
     return payload['enabled']
 
 
+def parse_enabled(payload):
+    """{"enabled": bool} -> bool, o None si no es valido (robot/cmd/potential_field)."""
+    return parse_auto_cut(payload)
+
+
 def mode_allows_actuators(mode: str) -> bool:
     """Modo efectivo en el que los pedidos de cuchilla/trimmer se atienden: manual y los automaticos."""
     return mode == 'manual' or mode.startswith('auto_')

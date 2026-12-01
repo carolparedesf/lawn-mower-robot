@@ -52,6 +52,11 @@ class RobotStatus {
   /// trimmer, by itself (still subject to every safety condition).
   final bool autoCut;
 
+  /// Obstacle avoidance by potential field (key `potential_field`): "off",
+  /// "waiting_mode" (on, but the mode is not auto_random / auto_parallel),
+  /// "on", "avoiding" or "yield". Null if the robot does not report it.
+  final String? potentialField;
+
   const RobotStatus({
     required this.mode,
     required this.battery,
@@ -70,6 +75,7 @@ class RobotStatus {
     this.testAreaWidth,
     this.testAreaLength,
     this.autoCut = true,
+    this.potentialField,
   });
 
   factory RobotStatus.fromJson(Map<String, dynamic> json) {
@@ -91,6 +97,7 @@ class RobotStatus {
       testAreaWidth: ((json['test_area'] as Map?)?['width'] as num?)?.toDouble(),
       testAreaLength: ((json['test_area'] as Map?)?['length'] as num?)?.toDouble(),
       autoCut: json['auto_cut'] as bool? ?? true,
+      potentialField: json['potential_field'] as String?,
     );
   }
 
@@ -110,9 +117,14 @@ class RobotStatus {
         ...gps.toStatusJson(),
         'global_mode': globalMode,
         'auto_cut': autoCut,
+        if (potentialField != null) 'potential_field': potentialField,
         if (testAreaWidth != null && testAreaLength != null)
           'test_area': {'width': testAreaWidth, 'length': testAreaLength},
       };
+
+  /// The potential field is switched on (whether or not it is acting now).
+  bool get potentialFieldEnabled =>
+      potentialField != null && potentialField != 'off';
 
   /// Test mode (no GPS fence): the app shows a permanent banner.
   bool get isTestMode => globalMode == 'test';

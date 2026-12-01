@@ -5,6 +5,7 @@ import '../providers/robot_state_provider.dart';
 import '../theme/robo_theme.dart';
 import '../widgets/global_mode_selector.dart';
 import '../widgets/mode_card.dart';
+import '../widgets/potential_field_switch.dart';
 import '../widgets/robo_bottom_nav.dart';
 import '../widgets/robo_top_bar.dart';
 
@@ -56,6 +57,8 @@ class ModeScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
             children: [
               const GlobalModeSelector(),
+              const SizedBox(height: 14),
+              const PotentialFieldSwitch(),
               const SizedBox(height: 18),
               ModeCard(
                 icon: Icons.view_stream,
