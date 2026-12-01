@@ -2975,12 +2975,14 @@ def run_start_boost():
           'nav.launch.py: impulso ACTIVO por defecto (0,5 por 0,8 s), crucero 0,3 (perimetral 0,15), a los tres algoritmos')
     check(not make(RandomWalk, **load('random_walk.yaml', 'random_walk')).boost.p.enabled,
           '   (el nodo solo, sin nav.launch.py, lo trae apagado)')
-    boost = dict(auto_start_boost=True, auto_start_boost_speed=0.5, auto_start_boost_time=0.8)
+    boost = dict(auto_start_boost=True, auto_start_boost_speed=0.5, auto_start_boost_time=0.8,
+                 auto_turn_boost=True, auto_turn_boost_speed=2.0, auto_turn_boost_time=0.6)   # como nav.launch.py
 
     # ── random_walk en lazo cerrado con safety_gate y fake_robot (campo, modo GPS) ──
     field = load('sim_field.yaml', 'fake_robot')
     robot_node = make(FakeRobot, **dict(field, x=15.0, y=15.0, yaw=0.0))
     rw = make(RandomWalk, **dict(load('random_walk.yaml', 'random_walk'), seed=4, linear=0.3, **boost))   # como nav.launch.py
+    turn_log = []                                          # (t, estado, w a /cmd_vel, angulo elegido)
     gate = make(SafetyGate, **load('safety_gate.yaml', 'safety_gate'))
     fake_tick, sensors_tick, rw_tick, gate_tick = robot_node.timer(0.02), robot_node.timer(0.2), rw.timer(0.05), gate.timer(0.05)
     st = {'sent': {}, 'next_s': 0.0, 'next_c': R.MONO['t'], 'mode_t': -1, 'log': [], 'rwlog': [], 'gap': 99.0}
@@ -3026,6 +3028,7 @@ def run_start_boost():
             for m in gate.pubs['cmd_vel'].sent[n0:]:
                 robot_node.subs['cmd_vel'](m)
                 st['log'].append((t, rw.core.state, m.linear.x))
+                turn_log.append((t, rw.core.state, m.angular.z, rw.core.last_turn_angle))
         r = robot_node.robot
         st['gap'] = min(st['gap'], robot_node.world.distance((r.x, r.y)))
 
@@ -3039,6 +3042,8 @@ def run_start_boost():
         elif cur is not None:
             runs.append(cur)
             cur = None
+    if cur is not None:
+        runs.append(cur)
     boosted_states = {state for t, state, v in log if abs(v - 0.5) < 1e-9}
     turns = sum(1 for (a, sa, _), (b, sb, _) in zip(log, log[1:]) if sa == TURN and sb == FORWARD)
     check(len(runs) == turns + 1 and turns >= 2 and all(0.7 <= b - a + 0.05 <= 0.85 for a, b in runs),
@@ -3058,6 +3063,21 @@ def run_start_boost():
     check(st['gap'] > 0.03 and max(gate_out) <= 0.5 + 1e-9,
           f'   nunca toca una pared ni un obstaculo (minimo {st["gap"]:.2f} m) y nunca pasa de 0,5')
 
+    # Impulso de GIRO: cada GIRAR empieza a 2,0 rad/s por 0,6 s (pasa el tope de 1,5 del gate) y el angulo no cambia
+    segs, cur = [], None
+    for t, state, w, chosen in turn_log:
+        if state == TURN:
+            cur = [t, [w], chosen] if cur is None else [cur[0], cur[1] + [w], chosen]
+        elif cur is not None:
+            segs.append(cur)
+            cur = None
+    starts_ok = all(sum(1 for w in ws if abs(abs(w) - 2.0) < 1e-9) >= 11 and abs(ws[0]) == 2.0 for _, ws, _ in segs)
+    after_ok = all(all(abs(w) <= 1.5 + 1e-9 for w in ws[13:]) for _, ws, _ in segs)
+    angle_err = max(abs(sum(abs(w) for w in ws) * 0.05 - abs(chosen)) for _, ws, chosen in segs)
+    check(segs and starts_ok and after_ok,
+          f'impulso de giro: los {len(segs)} giros empiezan a 2,0 rad/s por 0,6 s en /cmd_vel y siguen a 1,5')
+    check(angle_err < 0.12, f'   el angulo de cada giro es el elegido (error maximo {math.degrees(angle_err):.1f} grados)')
+
     # MODO PRUEBA: crucero hasta 0,3 (test_max_linear) y el impulso de 0,5 pasa en su ventana
     gate.subs['nav/global_mode'](R.String('test'))
     st['log'], st['rwlog'] = [], []
@@ -3070,6 +3090,8 @@ def run_start_boost():
         elif cur is not None:
             runs_t.append(cur)
             cur = None
+    if cur is not None:                                    # impulso en curso al terminar la ventana de prueba
+        runs_t.append(cur)
     in_win = [v for t, _, v in st['log'] if any(a + 0.06 <= t <= b + 0.01 for a, b in runs_t)]
     out_win = [v for t, _, v in st['log'] if all(not (a <= t <= b + 0.1) for a, b in runs_t)]
     check(runs_t and in_win and all(abs(v - 0.5) < 1e-9 for v in in_win),
@@ -3277,6 +3299,109 @@ def run_start_boost():
           '   el impulso no lo saca mas alla de los extremos de las lineas')
 
 
+def run_auto_cut():
+    print('\n[27] corte en automatico: blade_controller pide el motor segun el submodo (+ buzzer de inicio de corte)')
+    import yaml
+    from lawnbot_nav.blade_controller import BladeController
+    from lawnbot_nav.robot_events import RobotEvents
+    cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
+    load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
+    bl = make(BladeController, **load('blade_controller.yaml', 'blade_controller'))
+    ev = make(RobotEvents, **load('robot_events.yaml', 'robot_events'))
+    bl_tick, ev_tick = bl.timer(0.1), ev.timer(0.1)
+    S = {'mode': 'auto_random', 'auto_cut': None, 'grass': None, 'inside': True, 'estop': False, 'lift': False,
+         'manual_cutter': False}
+    BUMP = ('bumper/B1_front_left', 'bumper/B2_front_right', 'bumper/B3_left', 'bumper/B4_right', 'bumper/B5_back')
+    sent = {'c': 0, 't': 0}
+
+    def run(seconds):
+        for i in range(int(round(seconds / 0.1))):
+            R.advance(0.1)
+            bl.subs['nav/active_mode'](R.String(S['mode']))
+            ev.subs['nav/active_mode'](R.String(S['mode']))
+            if S['auto_cut'] is not None:                         # el bridge lo refresca a 4 Hz
+                bl.subs['blade/auto_cut'](R.Bool(S['auto_cut']))
+            if S['grass'] is not None:
+                bl.subs['vision/grass_present'](R.Bool(S['grass']))
+            bl.subs['geofence/inside'](R.Bool(S['inside']))
+            bl.subs['estop'](R.Bool(S['estop']))
+            bl.subs['cutter/enable'](R.Bool(S['manual_cutter']))
+            bl.subs['coverage/cell_passes'](R.Int32(0))
+            bl.subs['imu/tilt_deg'](R.Float32(1.0))
+            for b in BUMP:
+                pressed = S['lift'] and b in ('bumper/B3_left', 'bumper/B4_right')
+                bl.subs[b](R.Bool(pressed))
+                if b in ev.subs:
+                    ev.subs[b](R.Bool(pressed))
+            bl_tick()
+            for topic, key in (('cutter/cmd', 'c'), ('trimmer/cmd', 't')):
+                for m in bl.pubs[topic].sent[sent[key]:]:
+                    ev.subs[topic](m)
+                sent[key] = len(bl.pubs[topic].sent)
+            ev_tick()
+
+    cutter = lambda: bl.pubs['cutter/cmd'].last.data         # noqa: E731
+    trimmer = lambda: bl.pubs['trimmer/cmd'].last.data       # noqa: E731
+    status = lambda: bl.pubs['blade/status'].last.data       # noqa: E731
+    events = lambda: [m.data for m in ev.pubs['robot/events'].sent]   # noqa: E731
+
+    # Lo que pasaba hasta ahora: en automatico nadie pedia los motores y nadie publica /vision/grass_present
+    run(1.0)
+    check(cutter() == 0.0 and trimmer() == 0.0 and 'cutter=OFF(' in status() and 'sin_pedido' in status()
+          and 'pasto_sin_dato' in status(), f'ANTES (sin pedido automatico ni vision): [{status()}]')
+
+    S['auto_cut'] = True
+    run(0.5)
+    check(cutter() == 0.0 and 'pasto_sin_dato' in status() and 'sin_pedido' not in status().split('|')[0],
+          f'auto_random con "Cortar en automatico": la cuchilla queda pedida pero sin dato de pasto no corta [{status()}]')
+    S['grass'] = True
+    run(2.0)
+    check(cutter() == 0.9 and trimmer() == 0.0, 'con pasto: la cuchilla corta sola (0,90 con su rampa) y la bordeadora no')
+    check(events().count('cutting_started') == 1, '   robot_events publica cutting_started una vez (el ESP32 toca el buzzer de inicio de corte)')
+    for name, setup, undo, reason in (
+            ('fuera del cerco o del rectangulo de prueba', lambda: S.update(inside=False), lambda: S.update(inside=True), 'fuera_del_cerco'),
+            ('estop', lambda: S.update(estop=True), lambda: S.update(estop=False), 'estop'),
+            ('levantado', lambda: S.update(lift=True), lambda: S.update(lift=False), 'levantado'),
+            ('sin pasto', lambda: S.update(grass=False), lambda: S.update(grass=True), 'sin_pasto')):
+        setup()
+        run(0.2)
+        check(cutter() == 0.0 and reason in status(), f'   en automatico, {name}: 0 [{reason}]')
+        undo()
+        run(4.0)
+    check(cutter() == 0.9 and events().count('cutting_started') >= 2,
+          '   y al volver a cortar, otro cutting_started (buzzer)')
+
+    S['mode'] = 'auto_perimeter'
+    run(2.0)
+    check(cutter() == 0.0 and trimmer() == 0.9, 'auto_perimeter: la bordeadora sola (la cuchilla no)')
+    S['mode'] = 'auto_parallel'
+    run(2.0)
+    check(cutter() == 0.9 and trimmer() == 0.0, 'auto_parallel: la cuchilla')
+    S['mode'] = 'manual'
+    run(0.3)
+    check(cutter() == 0.0 and trimmer() == 0.0 and 'sin_pedido' in status(),
+          'manual: el corte automatico no pide nada (el pedido manual sigue como siempre)')
+    S['manual_cutter'] = True
+    run(2.0)
+    check(cutter() == 0.9, '   el pedido manual de la app sigue funcionando')
+    S['manual_cutter'] = False
+    S['mode'] = 'auto_random'
+    S['auto_cut'] = False
+    run(0.5)
+    check(cutter() == 0.0 and 'sin_pedido' in status(), '"Cortar en automatico" apagado: los modos andan sin cuchilla')
+    S['auto_cut'] = True
+    run(2.0)
+    S['auto_cut'] = None                                          # el bridge deja de refrescar
+    t0 = R.MONO['t']
+    while cutter() != 0.0 and R.MONO['t'] - t0 < 5.0:
+        run(0.1)
+    check(cutter() == 0.0 and R.MONO['t'] - t0 <= 2.3, f'sin refresco del permiso (bridge caido): se apaga a los {R.MONO["t"] - t0:.1f} s')
+    launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
+    check("DeclareLaunchArgument('hardware', default_value='true')" in launch and "'hardware.launch.py'" in launch
+          and "IfCondition(LaunchConfiguration('hardware'))" in launch,
+          'nav.launch.py lanza lawnbot_hardware (cutting_motors + tfmini); hardware:=false lo apaga')
+
+
 if __name__ == '__main__':
     run_geofence_datum()
     run_geofence_navsat()
@@ -3306,4 +3431,5 @@ if __name__ == '__main__':
     run_arc_turn()
     run_global_mode()
     run_start_boost()
+    run_auto_cut()
     print(f"\n{CHECKS['ok']} comprobaciones OK")

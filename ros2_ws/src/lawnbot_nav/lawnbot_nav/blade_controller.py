@@ -5,6 +5,10 @@ Esos topics los escucha el nodo cutting_motors (que corta solo a los 0,5 s sin o
 10 Hz. Cada motor solo recibe duty > 0 mientras TODAS las condiciones se cumplan (ver blade_logic.py); si falla
 alguna, o un dato esta viejo, se publica 0 de inmediato. Nunca pasa de max_duty.
 
+Corte en automatico: en auto_random / auto_parallel se pide la cuchilla y en auto_perimeter la bordeadora (ademas del
+pedido manual), mientras /blade/auto_cut (Bool; el bridge lo republica a 4 Hz con el interruptor "Cortar en automatico"
+de la app, prendido por defecto) sea true y reciente (enable_timeout). Sigue sujeto a todas las condiciones.
+
 Arranque suave: al encender, el duty publicado sube de 0 al tope en ramp_up_s (1,5 s); al apagar cae a 0 en el mismo
 ciclo. cutting_motors tiene ademas su propia rampa fija (0,8 de duty por segundo), que con 1,5 s hasta 0,9 no limita.
 
@@ -20,11 +24,15 @@ import time
 from dataclasses import fields
 
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy,
+                       qos_profile_sensor_data)
 from std_msgs.msg import Bool, Float32, Int32, String
 
-from lawnbot_nav.blade_logic import BUMPERS, BladeCore, BladeInputs, BladeParams, DutyRamp
+from lawnbot_nav.blade_logic import BUMPERS, BladeCore, BladeInputs, BladeParams, DutyRamp, auto_requests
 from lawnbot_nav.node_utils import spin_with_cleanup
+
+LATCHED = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                     durability=DurabilityPolicy.TRANSIENT_LOCAL)
 from lawnbot_nav.sensor_cache import SensorCache
 
 
@@ -41,6 +49,10 @@ class BladeController(Node):
         d('trimmer_topic', 'trimmer/cmd')
         d('grass_topic', 'vision/grass_present')
         d('tilt_topic', 'imu/tilt_deg')    # grados; lo publica imu_watchdog
+        # Corte en automatico: submodos que piden cada motor solos (con /blade/auto_cut vigente)
+        d('auto_cut_cutter_modes', ['auto_random', 'auto_parallel'])
+        d('auto_cut_trimmer_modes', ['auto_perimeter'])
+        d('mode_timeout', 3.0)             # s: /nav/active_mode se republica cada 1 s
         defaults = BladeParams()
         names = [f.name for f in fields(BladeParams)]
         for name in names:
@@ -51,6 +63,10 @@ class BladeController(Node):
         self.input_timeout = gp('input_timeout').value
         self.imu_timeout = gp('imu_timeout').value
         self.enable_timeout = gp('enable_timeout').value
+        self.auto_cutter_modes = tuple(m for m in gp('auto_cut_cutter_modes').value if m)
+        self.auto_trimmer_modes = tuple(m for m in gp('auto_cut_trimmer_modes').value if m)
+        self.mode_timeout = gp('mode_timeout').value
+        self.active_mode, self.mode_time = None, -1e9
         self.ramps = {m: DutyRamp(self.core.p.ramp_up_s) for m in ('cutter', 'trimmer')}
 
         self.cache = SensorCache()
@@ -67,6 +83,8 @@ class BladeController(Node):
         for name, topic in (('cutter', 'cutter/enable'), ('trimmer', 'trimmer/enable'), ('force_cut', 'blade/force_cut')):
             self.create_subscription(Bool, topic, lambda m, n=name: self.stamp(f'req_{n}', m.data), 10)
         self.create_subscription(Bool, 'estop', lambda m: setattr(self, 'estop', bool(m.data)), 10)
+        self.create_subscription(Bool, 'blade/auto_cut', lambda m: self.stamp('auto_cut', m.data), 10)
+        self.create_subscription(String, 'nav/active_mode', self.on_mode, LATCHED)
         self.create_subscription(Bool, 'geofence/inside', lambda m: self.stamp('inside', m.data), 10)
         self.create_subscription(Bool, gp('grass_topic').value, lambda m: self.stamp('grass', m.data), 10)
         self.create_subscription(Int32, 'coverage/cell_passes', lambda m: self.cache.set('passes', m.data, time.monotonic()), 10)
@@ -85,6 +103,15 @@ class BladeController(Node):
     def stamp(self, name, value):
         self.cache.set(name, 1.0 if value else 0.0, time.monotonic())
 
+    def on_mode(self, msg):
+        self.active_mode, self.mode_time = msg.data, time.monotonic()
+
+    def auto_request(self, now):
+        """(cuchilla, bordeadora) que pide el submodo automatico vigente (ver blade_logic.auto_requests)."""
+        return auto_requests(self.active_mode, now - self.mode_time <= self.mode_timeout,
+                             self.flag('auto_cut', now, self.enable_timeout),
+                             self.auto_cutter_modes, self.auto_trimmer_modes)
+
     def requested(self, name, now):
         """Pedido vigente: el ultimo mensaje es true y se refresco dentro de enable_timeout."""
         return bool(self.flag(f'req_{name}', now, self.enable_timeout))
@@ -98,8 +125,10 @@ class BladeController(Node):
     def tick(self):
         now = time.monotonic()
         passes = self.cache.get('passes', now, self.input_timeout)
+        auto_cutter, auto_trimmer = self.auto_request(now)
         inputs = BladeInputs(
-            request_cutter=self.requested('cutter', now), request_trimmer=self.requested('trimmer', now),
+            request_cutter=self.requested('cutter', now) or auto_cutter,
+            request_trimmer=self.requested('trimmer', now) or auto_trimmer,
             force_cut=self.requested('force_cut', now),
             inside=self.flag('inside', now), grass=self.flag('grass', now),
             passes=None if passes is None else int(passes),

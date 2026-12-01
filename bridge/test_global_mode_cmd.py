@@ -85,6 +85,7 @@ class BridgeFlowTests(unittest.TestCase):
         f.relay, f.motor_cmd, f.sim_datum = ActuatorRelay(), {}, None
         f.position, f.gps = fused_position.PositionSelector(), gpsd_stream.GpsdState()
         f.global_mode, f.test_area = 'gps', None
+        f.auto_cut = True
         f.mqtt = SimpleNamespace(publish=lambda topic, payload, **kw: published.append((topic, json.loads(payload))))
         return f, calls, published
 

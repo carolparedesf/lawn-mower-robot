@@ -47,6 +47,11 @@ class RobotStatus {
   final double? testAreaWidth;
   final double? testAreaLength;
 
+  /// "Cortar en automático" (key `auto_cut`, true by default): in auto_random
+  /// / auto_parallel the robot requests the blade, in auto_perimeter the
+  /// trimmer, by itself (still subject to every safety condition).
+  final bool autoCut;
+
   const RobotStatus({
     required this.mode,
     required this.battery,
@@ -64,6 +69,7 @@ class RobotStatus {
     this.globalMode = 'gps',
     this.testAreaWidth,
     this.testAreaLength,
+    this.autoCut = true,
   });
 
   factory RobotStatus.fromJson(Map<String, dynamic> json) {
@@ -84,6 +90,7 @@ class RobotStatus {
       globalMode: json['global_mode'] == 'test' ? 'test' : 'gps',
       testAreaWidth: ((json['test_area'] as Map?)?['width'] as num?)?.toDouble(),
       testAreaLength: ((json['test_area'] as Map?)?['length'] as num?)?.toDouble(),
+      autoCut: json['auto_cut'] as bool? ?? true,
     );
   }
 
@@ -102,6 +109,7 @@ class RobotStatus {
         if (geofenceStatus != null) 'geofence': geofenceStatus,
         ...gps.toStatusJson(),
         'global_mode': globalMode,
+        'auto_cut': autoCut,
         if (testAreaWidth != null && testAreaLength != null)
           'test_area': {'width': testAreaWidth, 'length': testAreaLength},
       };

@@ -8,6 +8,10 @@ Cada motor (cuchilla `cutter` y `trimmer`) solo recibe duty > 0 si TODAS estas c
 levantado, el volcado, el estop, las pasadas ni la vigencia de los demas datos.
 Nunca se publica mas que `max_duty` de cada motor.
 
+Corte en automatico (auto_requests): en auto_random / auto_parallel se pide la cuchilla y en auto_perimeter la bordeadora,
+sin que la app lo pida, mientras el permiso /blade/auto_cut (interruptor "Cortar en automatico" de la app, el bridge lo
+refresca) este vigente. Es solo el PEDIDO: todas las condiciones de arriba se siguen aplicando igual.
+
 Arranque suave (DutyRamp): al encender, el duty sube de 0 al tope en `ramp_up_s` segundos; al apagar (cualquier
 condicion que falle) cae a 0 en el mismo ciclo, sin rampa.
 """
@@ -136,6 +140,19 @@ class BladeCore:
         trimmer = effective_max_duty(p.max_duty_trimmer, p.trimmer_nominal_voltage, p.pack_voltage)
         return BladeDecision(0.0 if reasons['cutter'] else cutter,
                              0.0 if reasons['trimmer'] else trimmer, reasons)
+
+
+AUTO_CUTTER_MODES = ('auto_random', 'auto_parallel')
+AUTO_TRIMMER_MODES = ('auto_perimeter',)
+
+
+def auto_requests(mode: Optional[str], mode_fresh: bool, auto_cut: Optional[bool],
+                  cutter_modes=AUTO_CUTTER_MODES, trimmer_modes=AUTO_TRIMMER_MODES):
+    """(cuchilla, bordeadora) pedidas por el submodo automatico vigente. Sin permiso vigente (None, false o viejo), modo
+    viejo o un modo que no corta: (False, False)."""
+    if auto_cut is not True or not mode_fresh or mode is None:
+        return False, False
+    return mode in cutter_modes, mode in trimmer_modes
 
 
 class DutyRamp:

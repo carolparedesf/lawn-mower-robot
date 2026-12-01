@@ -9,6 +9,9 @@ MQTT -> ROS:
                         en "stop": el usuario vuelve a elegir Manual
   robot/cmd/actuator -> /cutter/enable, /trimmer/enable, /blade/force_cut (Bool, 4 Hz mientras se mantenga;
                         payload {"blade","trimmer","charging"} + "force_cut" opcional; ver actuator_relay.py)
+  robot/cmd/auto_cut -> /blade/auto_cut (Bool a 4 Hz; payload {"enabled": bool}; arranca en true). Interruptor "Cortar en
+                        automatico" de la app: blade_controller pide la cuchilla en auto_random / auto_parallel y la
+                        bordeadora en auto_perimeter mientras sea true (sujeto a todas sus condiciones)
   robot/cmd/global_mode -> /global_mode_request (String "gps" | "test"; payload {"mode": ...}; ver global_mode_cmd.py).
                         Pasa el submodo a "stop": el usuario vuelve a elegirlo
 ROS -> MQTT:
@@ -24,6 +27,7 @@ ROS -> MQTT:
   robot/status.gps   <- {"mode", "sats" (usados), "hdop", "eph" [m], "quality": good/fair/bad} de gpsd (gpsd_stream.py)
   robot/status.estop <- true mientras se recuerde un e-stop: un 'lifted' (/robot/events) o un /estop true, hasta que se
                         publique /estop false (estop_latch.py)
+  robot/status.auto_cut <- el estado del interruptor "Cortar en automatico" (true por defecto)
   robot/status.global_mode <- /nav/global_mode ("gps" | "test"); robot/status.test_area <- {"width","length"} en modo prueba
   robot/status.alert <- tambien /robot/events (lifted, low_battery...) por unos segundos si no hay alerta de seguridad
   robot/map          <- /coverage/map (pasadas por celda y obstaculos; JSON, retenido)
@@ -54,7 +58,7 @@ try:
     import fused_position
     import global_mode_cmd
     import gpsd_stream
-    from actuator_relay import ActuatorRelay, mode_allows_actuators
+    from actuator_relay import ActuatorRelay, mode_allows_actuators, parse_auto_cut
     from estop_latch import EstopLatch, is_release_command
     from move_mapping import twist_from_dir
     from status_alert import pick_alert
@@ -95,6 +99,7 @@ class RobotBridge(Node):
         self.cutter_enable_pub = self.create_publisher(Bool, 'cutter/enable', 10)
         self.trimmer_enable_pub = self.create_publisher(Bool, 'trimmer/enable', 10)
         self.force_cut_pub = self.create_publisher(Bool, 'blade/force_cut', 10)
+        self.auto_cut_pub = self.create_publisher(Bool, 'blade/auto_cut', 10)
         # Volatil a proposito: un pedido viejo no reactiva el modo prueba si mode_manager se reinicia
         self.global_mode_pub = self.create_publisher(String, 'global_mode_request', 10)
 
@@ -128,6 +133,7 @@ class RobotBridge(Node):
         self.battery_time = 0.0
         self.geofence_points = []
         self.relay = ActuatorRelay()            # arranca apagado
+        self.auto_cut = True                    # "Cortar en automatico": prendido por defecto
         self.motor_cmd = {}                     # motor -> (duty publicado, instante)
 
         # MQTT
@@ -185,6 +191,7 @@ class RobotBridge(Node):
         client.subscribe("robot/cmd/actuator", qos=1)
         client.subscribe("robot/cmd/estop", qos=1)
         client.subscribe("robot/cmd/global_mode", qos=1)
+        client.subscribe("robot/cmd/auto_cut", qos=1)
 
     def on_message(self, client, userdata, msg):
         try:
@@ -216,6 +223,16 @@ class RobotBridge(Node):
                 self.release_estop()
             else:
                 self.get_logger().info("robot/cmd/estop ignorado: solo se acepta {\"active\": false}")
+
+        elif msg.topic == "robot/cmd/auto_cut":
+            enabled = parse_auto_cut(payload)
+            if enabled is None:
+                self.get_logger().info(f"robot/cmd/auto_cut ignorado: {payload!r} (se espera {{\"enabled\": bool}})")
+            else:
+                self.auto_cut = enabled
+                self.get_logger().info(f"Cortar en automatico: {'si' if enabled else 'no'}")
+                self.publish_enables()
+                self.publish_status()
 
         elif msg.topic == "robot/cmd/global_mode":
             mode = global_mode_cmd.parse_command(payload)
@@ -301,6 +318,8 @@ class RobotBridge(Node):
         self.cutter_enable_pub.publish(Bool(data=blade))
         self.trimmer_enable_pub.publish(Bool(data=trimmer))
         self.force_cut_pub.publish(Bool(data=force_cut))
+        # Permiso del corte en automatico (blade_controller lo vence a los 2 s sin refresco: sin bridge no corta solo)
+        self.auto_cut_pub.publish(Bool(data=self.auto_cut))
 
     def on_motor_cmd(self, name, msg):
         self.motor_cmd[name] = (float(msg.data), time.monotonic())
@@ -373,6 +392,7 @@ class RobotBridge(Node):
         status["blade"] = blade
         status["trimmer"] = trimmer
         status["force_cut"] = force_cut
+        status["auto_cut"] = self.auto_cut
         status["blade_running"] = self.motor_running("cutter")
         status["trimmer_running"] = self.motor_running("trimmer")
         if self.blade_status is not None and now - self.blade_status_time <= BLADE_STATUS_STALE_S:

@@ -65,9 +65,13 @@ cd ~/ws_new && colcon build --packages-select lawnbot_nav
 ## Lanzar
 
 ```bash
-ros2 launch lawnbot_nav nav.launch.py      # mode_manager + stubs + twist_mux + safety_gate
+ros2 launch lawnbot_nav nav.launch.py      # mode_manager + stubs + twist_mux + safety_gate + hardware (cutting_motors, tfmini)
 # el bridge corre aparte (bridge.service)
 ```
+
+`nav.launch.py` lanza tambien `lawnbot_hardware/hardware.launch.py` (`cutting_motors_node`, que necesita `pigpiod`, y
+`tfmini_node`): ya **no** hace falta otra ventana con `hardware.launch.py`, y no hay que lanzarlo ademas (dos `cutting_motors`
+pelearian por el PWM). En la laptop o en simulacion: **`hardware:=false`**.
 
 **Teleop:** debe ir por la entrada manual, nunca directo a `/cmd_vel`:
 
@@ -177,33 +181,45 @@ ros2 topic echo /follower/state                       # IDLE | RUNNING | PAUSED 
 - Los waypoints son una lista **plana** `[x0, y0, x1, y1, ...]` con decimales.
 
 **Zona muerta del PWM:** al girar en el lugar la rueda va a `w · 0,1775` m/s (a 0,6 rad/s: 0,1065 m/s). En el piso, a 0,6 rad/s el robot
-no giraba (prueba del 29/11). Ahora el giro en el lugar va entre `min_turn` 0,9 y `max_angular` 1,0 rad/s (ruedas a 0,16-0,18 m/s),
-como el mínimo de 0,8 rad/s de la app.
+no giraba (prueba del 29/11) y en el pasto tampoco a 0,9-1,0 (prueba del 30/11), pero sí con el máximo del joystick en manual
+(1,5). Ahora el giro en el lugar de los automáticos va entre `min_turn` **1,4** y `max_angular` **1,5** rad/s (ruedas a 0,25-0,27 m/s).
 
-**Límites de velocidad en toda la cadena.** Los tres algoritmos giran en el lugar igual: entre `min_turn` 0,9 y `max_angular`
-1,0 rad/s (`lawnbot_nav/turn_limits.py`; un valor configurado por debajo se sube a 0,9). Ninguna pieza posterior lo recorta:
+**Impulso de GIRO (`auto_turn_boost`, ACTIVO por defecto en `nav.launch.py`; `auto_turn_boost:=false` lo apaga).** Al **empezar**
+cada giro en el lugar (orden con v ≈ 0 y ω ≠ 0, cuando antes no giraba en ese sentido) se pide `auto_turn_boost_speed` (**2,0
+rad/s**) durante `auto_turn_boost_time` (**0,6 s**) y después el giro normal (1,5). No en arco ni avanzando. Avisa por
+`/nav/start_boost`: en esa ventana `safety_gate` deja pasar hasta `start_boost_max_angular` (2,0) en vez de 1,5; las
+protecciones (bloqueo, cerco, IMU, bumpers, sonares, timeouts) frenan igual. Los giros por tiempo (`random_walk` tras un
+obstáculo, `perimeter` tras un contacto y en la búsqueda) descuentan el ángulo de más del impulso: el ángulo total no cambia
+(simulado: error ≤ 4°). El seguidor gira por realimentación del rumbo. El firmware además da su impulso por rueda en cada
+rueda, en su sentido (`firmware/MOW_TASKS.md`).
+
+**Límites de velocidad en toda la cadena.** Los tres algoritmos giran en el lugar igual: entre `min_turn` 1,4 y `max_angular`
+1,5 rad/s (`lawnbot_nav/turn_limits.py`; un valor configurado por debajo se sube a 1,4), con el impulso de giro de 2,0 al empezar.
+Ninguna pieza posterior lo recorta:
 
 | Pieza | Lineal | Angular |
 |---|---|---|
-| `waypoint_follower` (map y odom) | `max_linear` 0,2 m/s, piso `min_linear` 0,05 | `max_angular` 1,0, piso de giro en el lugar `min_turn` 0,9; reintento `recovery_angular` 1,4 |
-| `random_walk` | `linear` 0,2, retroceso 0,15, recuperación 0,1 | en el lugar `turn_speed` 1,0 (entre `min_turn` 0,9 y `max_angular` 1,0); arco de recuperación ≤ 0,3 |
-| `perimeter` | `linear` **0,15** (contactos 0,08-0,10) | en el lugar (contacto, esquina, búsqueda) 1,0, entre `min_turn` 0,9 y `max_angular` 1,0; arcos avanzando 0,3-0,4 |
+| `waypoint_follower` (map y odom) | `max_linear` 0,3 m/s (`auto_linear_speed`), piso `min_linear` 0,05 | `max_angular` 1,5, piso de giro en el lugar `min_turn` 1,4; reintento `recovery_angular` 1,5 |
+| `random_walk` | `linear` 0,3, retroceso 0,15, recuperación 0,1 | en el lugar `turn_speed` 1,5 (entre `min_turn` 1,4 y `max_angular` 1,5); arco de recuperación ≤ 0,3 |
+| `perimeter` | `linear` **0,15** (contactos 0,08-0,10) | en el lugar (contacto, esquina, búsqueda) 1,5, entre `min_turn` 1,4 y `max_angular` 1,5; arcos avanzando 0,3-0,4 |
+| impulsos (`start_boost.py`) | 0,5 por 0,8 s al arrancar desde quieto | 2,0 por 0,6 s al empezar cada giro en el lugar |
 | `potential_field` | solo frena | agrega hasta `max_turn` 0,6, pero **no recorta** un nominal mayor (tope = el mayor de los dos) |
 | app (manual, `bridge/move_mapping.py`) | hasta 0,5 | hasta 1,5 (mínimo 0,8 en la app) |
 | `twist_mux` | sin límite | sin límite |
-| `safety_gate` | `max_linear` 0,5; frena por sonares/bumpers/cerco/IMU | `max_angular` 1,5 (solo reduce) |
+| `safety_gate` | `max_linear` 0,5; frena por sonares/bumpers/cerco/IMU | `max_angular` 1,5 (2,0 en la ventana del impulso; solo reduce) |
 | firmware (ESP32) | sin límite de `/cmd_vel` (watchdog 0,5 s) | sin límite: el techo es el PWM (`firmware/lib/pid/WheelPwm.h`: tope **255**, mínimo 70, salida del PID 185, término integral 185; antes 230 = 160 + 70 con integral 80; rueda de 0,0925 m, trocha 0,355 m) |
 
 **Giro en arco para el pasto (`arc_turn:=true` en `nav.launch.py`, apagado por defecto).** En el pasto el robot no gira en el lugar. Con
 `arc_turn` el seguidor, `random_walk` y `perimeter` giran avanzando, con la **misma** velocidad angular, a
 `v = max(arc_linear, |w| · wheel_separation / 2)` (`turn_limits.py`; `arc_linear` 0,09 en cada YAML, `wheel_separation` 0,355 de
-`robot_geometry.yaml`). Con w = 0,9-1,0 rad/s eso da **0,16-0,18 m/s** y no 0,09: con 0,09 m/s la rueda interior iría hacia atrás a -0,07 m/s;
+`robot_geometry.yaml`). Con w = 1,4-1,5 rad/s eso da **0,25-0,27 m/s** (con 0,9-1,0 eran 0,16-0,18) y no 0,09: con 0,09 m/s la rueda interior iría hacia atrás a -0,07 m/s;
 así queda en 0 y el robot pivotea sobre ella (radio 0,18 m). Los ángulos girados no cambian (giros por tiempo a la misma w).
 - Paralelo: la vuelta entre líneas (0,27 m) se sigue registrando (llegada por `pass_fraction`, simulado: ninguna salteada, error lateral en las
   líneas ≤ 0,02 m). `coverage_parallel` reserva `wheel_separation / 2` del margen (exige `turn_extension + 0,18 ≤ margin`), así el avance del giro
   nunca saca al robot del cerco y `safety_gate` no lo frena (simulado en 8 × 5 m: mínimo 0,84 m del borde).
-- `perimeter`: con arco el retroceso tras un contacto es al menos `arc_contact_back_distance` (0,20 m): con 0,10 m la cola rozaba la pared en cada
-  contacto (simulación del cuarto: 857 pasos con choque contra 85 en el lugar; con 0,20 m, 2-8).
+- `perimeter`: con arco el retroceso tras un contacto es al menos `arc_contact_back_distance` (**0,25 m** con los giros a 1,5): con 0,10 m la cola
+  rozaba la pared en cada contacto (simulación del cuarto a 1,0 rad/s: 857 pasos con choque contra 85 en el lugar; con 0,20 m, 2-8). A 1,5
+  rad/s 0,20 m volvía a dar 240; con 0,25, 44-124 (en el lugar a 1,5: 82-203).
 - Cerca de un obstáculo `safety_gate` sigue recortando el avance (sonares, bumper frontal): ahí el giro vuelve a quedar en el lugar.
 
 ```bash
@@ -611,7 +627,7 @@ en `perimeter` es el `side_sonar_angle_deg` de antes), y de ahí sale el yaw de 
    python3 ros2_ws/src/lawnbot_nav/tools/datum_from_fence.py --world field        # --fence RUTA.json, --margin 0.4
    # imprime, por ejemplo:
    ros2 launch lawnbot_nav sim_world.launch.py world:=field
-   ros2 launch lawnbot_nav nav.launch.py geofence_conversion_mode:=datum datum_lat:=-25.300010407 datum_lng:=-57.599998952
+   ros2 launch lawnbot_nav nav.launch.py hardware:=false geofence_conversion_mode:=datum datum_lat:=-25.300010407 datum_lng:=-57.599998952
    ```
    Antes de imprimir los comandos comprueba que el cerco sea válido (mismas reglas que `geofence_node`), que **entre en el mundo** (ningún vértice sobre o fuera de las paredes) y que el arranque del
    robot quede dentro del cerco con al menos `--margin` (0,4 m) hasta el borde. Si algo falla imprime el motivo, **no** imprime comandos y sale con código 2 (1 si no puede leer el cerco).
@@ -650,7 +666,7 @@ en `perimeter` es el `side_sonar_angle_deg` de antes), y de ahí sale el yaw de 
 2. Nodos sin ROS: `python3 tools/node_scenarios.py` (escenario [6]: `fake_robot` en un cuarto, los nodos y el `safety_gate` encadenados; [7]: umbrales por sonar e ignorar los laterales).
 3. Con ROS y `fake_robot` en un cuarto con paredes y obstáculos:
    ```bash
-   ros2 launch lawnbot_nav nav.launch.py
+   ros2 launch lawnbot_nav nav.launch.py hardware:=false
    ros2 launch lawnbot_nav sim_world.launch.py          # fake_robot + sonares y bumpers simulados (config/sim_room.yaml)
    ros2 topic pub -r 1 /robot_mode std_msgs/msg/String "{data: 'auto_random'}" --qos-durability transient_local --qos-reliability reliable
    ros2 topic hz /cmd_vel_random ; ros2 topic echo /cmd_vel
@@ -677,6 +693,23 @@ app ─MQTT robot/cmd/actuator─► bridge ─► /cutter/enable, /trimmer/enab
                                          └─► blade_controller ──► /cutter/cmd, /trimmer/cmd (Float32, 10 Hz) ──► cutting_motors (sin cambios)
 fake_robot / robot ──► coverage_map ──► /coverage/cell_passes (Int32), /coverage/map (JSON) ──► bridge ──► MQTT robot/map
 ```
+
+### Corte en automático
+
+Hasta ahora, en los modos automáticos `blade_status` mostraba `cutter=OFF(sin_pedido,pasto_sin_dato) | trimmer=OFF(sin_pedido)`:
+nadie pedía los motores (el pedido solo venía de la app, y el bridge lo borra en cada cambio de modo) y nadie publica
+`/vision/grass_present` (`vision:=false` y sin stub). Ahora:
+- **Pedido automático:** `blade_controller` pide la **cuchilla** en `auto_random` y `auto_parallel` y la **bordeadora** en
+  `auto_perimeter` (`auto_cut_cutter_modes` / `auto_cut_trimmer_modes`), además del pedido manual, mientras el permiso
+  `/blade/auto_cut` esté vigente. Lo publica el bridge a 4 Hz con el interruptor **"Cortar en automático"** de la app
+  (pestaña Actuadores, prendido por defecto; `robot/cmd/auto_cut` `{"enabled": bool}`, `robot/status.auto_cut`). Sin refresco
+  vence a los 2 s (sin bridge no corta solo).
+- Sigue sujeto a **todas** las condiciones: pasto, cerco (o rectángulo de prueba), pasadas, inclinación, e-stop, levantado y
+  datos vigentes. **La cuchilla necesita el dato de pasto:** sin visión queda en `pasto_sin_dato` (la bordeadora no lo usa).
+  Para cortar en automático hace falta `vision:=true` o, con la zona despejada, "Cortar sin detectar pasto" (`force_cut`).
+- **Buzzer:** cuando un motor de corte arranca, `robot_events` publica `cutting_started` y el ESP32 toca el sonido de inicio de
+  corte (un pitido muy largo).
+- `nav.launch.py` lanza también `cutting_motors_node` y `tfmini_node` (`hardware:=false` lo apaga).
 
 ### blade_controller (`config/blade_controller.yaml`)
 

@@ -11,6 +11,13 @@ Las condiciones de seguridad (cerco, levantado, volcado, estop, datos vigentes) 
 from typing import Tuple
 
 
+def parse_auto_cut(payload):
+    """robot/cmd/auto_cut {"enabled": bool} -> bool, o None si no es valido (solo el booleano cuenta)."""
+    if not isinstance(payload, dict) or not isinstance(payload.get('enabled'), bool):
+        return None
+    return payload['enabled']
+
+
 def mode_allows_actuators(mode: str) -> bool:
     """Modo efectivo en el que los pedidos de cuchilla/trimmer se atienden: manual y los automaticos."""
     return mode == 'manual' or mode.startswith('auto_')

@@ -9,6 +9,7 @@ class MqttConfig {
   static const String topicCmdActuator = 'robot/cmd/actuator';
   static const String topicCmdEstop = 'robot/cmd/estop';
   static const String topicCmdGlobalMode = 'robot/cmd/global_mode';
+  static const String topicCmdAutoCut = 'robot/cmd/auto_cut';
 
   static const String topicPosition = 'robot/position';
   static const String topicStatus = 'robot/status';

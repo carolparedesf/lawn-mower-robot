@@ -6,7 +6,7 @@ import os
 
 import yaml
 
-from lawnbot_nav.blade_logic import (B1, B2, B3, B4, B5, BUMPERS, BladeCore, BladeInputs, BladeParams, DutyRamp,
+from lawnbot_nav.blade_logic import (B1, B2, B3, B4, B5, BUMPERS, BladeCore, BladeInputs, BladeParams, DutyRamp, auto_requests,
                                      effective_max_duty, tilt_from_quaternion)
 
 
@@ -338,6 +338,32 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((d.cutter, d.trimmer), (1.0, 1.0))
         d = BladeCore(BladeParams(max_duty_cutter=1.3)).evaluate(good(), 0.0)
         self.assertEqual(d.cutter, 1.0)                                         # mas de 1 se recorta
+
+
+class AutoRequestTests(unittest.TestCase):
+    """Corte en automatico: el submodo pide el motor; las condiciones siguen igual."""
+
+    def test_cada_modo_pide_su_motor(self):
+        self.assertEqual(auto_requests('auto_random', True, True), (True, False))
+        self.assertEqual(auto_requests('auto_parallel', True, True), (True, False))
+        self.assertEqual(auto_requests('auto_perimeter', True, True), (False, True))      # bordeadora
+
+    def test_sin_permiso_o_modo_que_no_corta(self):
+        for mode in ('manual', 'idle', 'stop', None):
+            self.assertEqual(auto_requests(mode, True, True), (False, False), mode)
+        for auto_cut in (False, None):                                                   # apagado o viejo
+            self.assertEqual(auto_requests('auto_random', True, auto_cut), (False, False))
+        self.assertEqual(auto_requests('auto_random', False, True), (False, False))      # modo viejo
+
+    def test_el_pedido_automatico_sigue_sujeto_a_todas_las_condiciones(self):
+        cutter, trimmer = auto_requests('auto_random', True, True)
+        for kw, reason in ((dict(inside=False), 'fuera_del_cerco'), (dict(grass=None), 'pasto_sin_dato'),
+                           (dict(estop=True), 'estop'), (dict(tilt_deg=40.0), 'volcado'),
+                           (dict(passes=5), 'celda_con_demasiadas_pasadas'),
+                           (dict(bumpers=with_bumpers(B3, B4)), 'levantado')):
+            d = BladeCore(BladeParams()).evaluate(good(request_cutter=cutter, request_trimmer=trimmer, **kw), 0.0)
+            self.assertEqual(d.cutter, 0.0, kw)
+            self.assertIn(reason, d.reasons['cutter'])
 
 
 class TiltTests(unittest.TestCase):

@@ -2,8 +2,9 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -35,6 +36,10 @@ def generate_launch_description():
         'auto_start_boost': ParameterValue(LaunchConfiguration('auto_start_boost'), value_type=bool),
         'auto_start_boost_speed': ParameterValue(LaunchConfiguration('auto_start_boost_speed'), value_type=float),
         'auto_start_boost_time': ParameterValue(LaunchConfiguration('auto_start_boost_time'), value_type=float),
+        # Impulso de GIRO: al empezar cada giro en el lugar, auto_turn_boost_speed (2,0 rad/s) por auto_turn_boost_time (0,6 s)
+        'auto_turn_boost': ParameterValue(LaunchConfiguration('auto_turn_boost'), value_type=bool),
+        'auto_turn_boost_speed': ParameterValue(LaunchConfiguration('auto_turn_boost_speed'), value_type=float),
+        'auto_turn_boost_time': ParameterValue(LaunchConfiguration('auto_turn_boost_time'), value_type=float),
     }
 
     geofence_args = {
@@ -69,6 +74,10 @@ def generate_launch_description():
         # motores de corte desconectados. Apagado por defecto; mientras este activo el log lo advierte cada 10 s.
         DeclareLaunchArgument('vision_stub_grass_present', default_value='false'),
         DeclareLaunchArgument('vision', default_value='false'),
+        # Hardware de la Pi (lawnbot_hardware/hardware.launch.py): cutting_motors_node (motores de corte, necesita pigpiod) y
+        # tfmini_node. Por defecto se lanza aca: NO lanzar ademas hardware.launch.py en otra ventana (dos cutting_motors
+        # pelearian por el PWM). hardware:=false para simulacion o para lanzarlo aparte.
+        DeclareLaunchArgument('hardware', default_value='true'),
         DeclareLaunchArgument('use_waypoint_follower', default_value='true'),
         # Crucero de los automaticos 0,3 m/s; el perimetral va aparte (perimeter_linear_speed 0,15)
         DeclareLaunchArgument('auto_linear_speed', default_value='0.3'),
@@ -78,6 +87,10 @@ def generate_launch_description():
         DeclareLaunchArgument('auto_start_boost', default_value='true'),
         DeclareLaunchArgument('auto_start_boost_speed', default_value='0.5'),
         DeclareLaunchArgument('auto_start_boost_time', default_value='0.8'),
+        # Impulso de GIRO, activo por defecto (en el pasto a 1,0 rad/s no giraba): auto_turn_boost:=false lo apaga
+        DeclareLaunchArgument('auto_turn_boost', default_value='true'),
+        DeclareLaunchArgument('auto_turn_boost_speed', default_value='2.0'),
+        DeclareLaunchArgument('auto_turn_boost_time', default_value='0.6'),
 
         Node(package='lawnbot_nav', executable='mode_manager', name='mode_manager',
              output='screen', parameters=[cfg('mode_manager.yaml'), use_sim_time]),
@@ -134,6 +147,11 @@ def generate_launch_description():
              parameters=[PathJoinSubstitution([FindPackageShare('lawnbot_vision'), 'config', 'vision.yaml']),
                          use_sim_time],
              condition=IfCondition(vision)),
+
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                PathJoinSubstitution([FindPackageShare('lawnbot_hardware'), 'launch', 'hardware.launch.py'])),
+            condition=IfCondition(LaunchConfiguration('hardware'))),
 
         Node(package='lawnbot_nav', executable='safety_gate', name='safety_gate',
              output='screen', parameters=[cfg('safety_gate.yaml'), sonar_prefix, use_sim_time]),

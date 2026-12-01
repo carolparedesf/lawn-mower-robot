@@ -109,7 +109,7 @@ Para revisar la config sin la Pi, en **otro dominio** (no el 42, para no meterse
 
 ```bash
 export ROS_DOMAIN_ID=85
-ros2 launch lawnbot_nav nav.launch.py geofence_conversion_mode:=datum datum_lat:=-25.3 datum_lng:=-57.6
+ros2 launch lawnbot_nav nav.launch.py hardware:=false geofence_conversion_mode:=datum datum_lat:=-25.3 datum_lng:=-57.6
 ros2 launch lawnbot_nav sim_world.launch.py world:=room
 ros2 run robot_state_publisher robot_state_publisher ~/lawn-mower-robot/ros2_ws/install/mow_simplified/share/mow_simplified/urdf/mow_simplified.urdf
 ros2 launch lawnbot_nav rviz_remoto.launch.py dominio_robot:=85     # dominio_robot: el que se espera (si no, avisa)

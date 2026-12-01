@@ -180,6 +180,27 @@ class ActuatorsScreen extends StatelessWidget {
                     : null,
               ),
               const SizedBox(height: 14),
+              ActuatorSwitchTile(
+                key: const Key('auto_cut_switch'),
+                icon: Icon(Icons.autorenew,
+                    color: status.autoCut
+                        ? RoboColors.primary
+                        : RoboColors.disabled),
+                iconBg: status.autoCut
+                    ? RoboColors.statusBar
+                    : RoboColors.border,
+                title: 'Cortar en automático',
+                statusLabel: status.autoCut ? 'Activado' : 'Desactivado',
+                statusColor: status.autoCut
+                    ? RoboColors.primary
+                    : RoboColors.textMuted,
+                detail: 'En Aleatorio y Líneas paralelas pide la cuchilla; en '
+                    'Perimetral, la bordeadora. Apagalo para probar los modos '
+                    'sin cortar. Siguen todas las condiciones de seguridad.',
+                value: status.autoCut,
+                onChanged: (v) => actuator.setAutoCut(v),
+              ),
+              const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
