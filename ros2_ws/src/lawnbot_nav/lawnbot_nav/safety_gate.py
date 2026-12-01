@@ -62,6 +62,7 @@ class SafetyGate(Node):
         # hasta start_boost_max_linear, por como mucho start_boost_max_time desde que empieza
         self.declare_parameter('start_boost_max_linear', 0.5)
         self.declare_parameter('start_boost_max_time', 1.0)
+        self.declare_parameter('start_boost_max_angular', 2.0)     # tope angular en la ventana (impulso de giro)
         # Freno por cerco en modos automaticos; /geofence/inside sin llegar en este tiempo [s] cuenta como afuera
         self.declare_parameter('geofence_brake', True)
         self.declare_parameter('geofence_timeout', 1.0)
@@ -134,6 +135,7 @@ class SafetyGate(Node):
         self.test_max_linear = self.get_parameter('test_max_linear').value
         self.create_subscription(String, 'nav/global_mode', self.on_global_mode, LATCHED)
         self.boost_cap = self.get_parameter('start_boost_max_linear').value
+        self.boost_max_angular = self.get_parameter('start_boost_max_angular').value
         self.boost_window = StartBoostWindow(self.get_parameter('start_boost_max_time').value)
         self.boost_on = False
         self.create_subscription(Bool, 'nav/start_boost',
@@ -259,7 +261,8 @@ class SafetyGate(Node):
                                    else 'sin tope extra de velocidad del modo prueba')
         if cap is not None:
             v_cmd = clamp_magnitude(v_cmd, cap)
-        v, w, local_alert = apply_safety(v_cmd, w_cmd, state, self.params, limiter=self.limiter, now=now, boost=boost)
+        v, w, local_alert = apply_safety(v_cmd, w_cmd, state, self.params, limiter=self.limiter, now=now, boost=boost,
+                                         boost_max_angular=self.boost_max_angular)
         if fence_alert(state.outside_fence_auto, self.inside, now - self.inside_time, self.fence_status,
                        self.geofence_timeout):
             external['safety_gate:geofence'] = (ALERT_OUTSIDE_FENCE, 0.0)

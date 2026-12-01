@@ -11,14 +11,14 @@ perimeter:
     # 0,15 y no auto_linear_speed: sigue el borde por contacto y el bumper llega a 5 Hz; a 0,2 m/s el chasis choca entre
     # dos lecturas (simulacion). nav.launch.py lo pisa con perimeter_linear_speed
     linear: 0.15                   # m/s
-    max_angular: 1.0               # rad/s
-    min_turn: 0.9                  # giros en el lugar (contacto, esquina, busqueda) entre min_turn y max_angular
+    max_angular: 1.5               # rad/s (en el pasto a 1,0 no giraba)
+    min_turn: 1.4                  # giros en el lugar (contacto, esquina, busqueda) entre min_turn y max_angular
     # Giro en arco (pasto, donde no gira en el lugar). nav.launch.py lo pisa con arc_turn:=true|false (por defecto false).
     # Gira avanzando a v = max(arc_linear, |w| * wheel_separation / 2) con la misma w: ninguna rueda va hacia atras
     # (con w = 0,9-1,0 rad/s y 0,355 m entre ruedas: 0,16-0,18 m/s, pivotea sobre la rueda interior)
     arc_turn: false
     arc_linear: 0.09            # m/s: piso de v en el giro en arco
-    arc_contact_back_distance: 0.20   # m: con arc_turn, retroceso minimo tras un contacto (con 0,10 la cola roza la pared al girar en arco)
+    arc_contact_back_distance: 0.25   # m: con arc_turn, retroceso minimo tras un contacto (con 0,10 la cola roza la pared; con giros a 1,5 rad/s, 0,25)
 
     # ── Modo base: contacto con el bumper lateral ──
     seek_turn: 0.3                 # rad/s: curva hacia la pared mientras no hay contacto
@@ -26,7 +26,7 @@ perimeter:
     contact_back_distance: 0.10    # m de retroceso
     contact_turn_angle_deg: 20.0   # giro en el lugar para alejarse tras un contacto lateral (15 trababa a 1 rad/s)
     front_contact_turn_angle_deg: 45.0   # idem tras un contacto frontal (esquina interior)
-    contact_turn_speed: 1.0        # rad/s
+    contact_turn_speed: 1.5        # rad/s
     contact_unwedge_after_s: 1.0   # si al girar el bumper sigue presionado (la cola roza), avanza un poco
     contact_forward_speed: 0.08
     contact_forward_time_s: 1.5
@@ -40,7 +40,7 @@ perimeter:
     # ── Sonar central: esquina interior anticipada ──
     use_center_sonar: true
     obstacle_distance: 0.45
-    corner_turn_speed: 1.0
+    corner_turn_speed: 1.5
     corner_clear_ratio: 1.3
     corner_timeout_s: 8.0
     corner_back_distance: 0.12     # m: si girando en la esquina se presiona el bumper lateral, retrocede esto antes de seguir
@@ -66,7 +66,7 @@ perimeter:
     search_speed: 0.15             # m/s
     search_timeout_s: 120.0        # tiempo total antes de rendirse (perimeter_lost)
     search_edge_margin: 1.0        # m: a menos del borde del cerco y mirando hacia afuera, gira hacia adentro y sigue buscando
-    search_turn_speed: 1.0         # rad/s
+    search_turn_speed: 1.5         # rad/s
     search_edge_spread_deg: 30.0   # variacion al azar del giro hacia el centroide
     search_edge_turn_min_deg: 120.0   # sin cerco/pose: giro al azar entre estos angulos
     search_edge_turn_max_deg: 180.0

@@ -139,14 +139,16 @@ class SonarLimiter:
 
 
 def apply_safety(v: float, w: float, state: SafetyState, params: SafetyParams,
-                 limiter: Optional[SonarLimiter] = None, now: float = 0.0, boost: bool = False):
+                 limiter: Optional[SonarLimiter] = None, now: float = 0.0, boost: bool = False,
+                 boost_max_angular: float = 0.0):
     """Devuelve (v, w, alerta). |v_out| <= |v_in| y |w_out| <= |w_in| siempre.
 
     Sin `limiter` las reglas de sonar son instantaneas y sin estado; con un SonarLimiter (el safety_gate lo usa)
     se agregan la histeresis del bloqueo y la rampa de subida."""
     v_in, w_in = v, w
     v = clamp_magnitude(v, params.max_linear)
-    w = clamp_magnitude(w, params.max_angular)
+    # Durante el impulso de arranque reconocido el tope angular sube a boost_max_angular (impulso de giro); nada mas
+    w = clamp_magnitude(w, max(params.max_angular, boost_max_angular) if boost else params.max_angular)
 
     readings = (list(state.sonar_ranges.items()) if isinstance(state.sonar_ranges, dict)
                 else [(None, d) for d in state.sonar_ranges])

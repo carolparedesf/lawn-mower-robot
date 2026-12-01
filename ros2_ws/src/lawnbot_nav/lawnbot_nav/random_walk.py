@@ -100,7 +100,8 @@ class RandomWalk(Node):
                  for name in BUMPER_FRONT + SIDE_BUMPERS + (BUMPER_BACK,)]
         fast.append(Sub(Float32, 'geofence/distance_to_edge', self.on_edge, 10))
         # La TF solo se usa para girar hacia el centroide al llegar al borde: no se espera por ella al activarse
-        self.res = ActiveResources(self, 1.0 / gp('rate_hz').value, self.tick, fast, tf_buffer=self.tf_buffer)
+        self.period = 1.0 / gp('rate_hz').value
+        self.res = ActiveResources(self, self.period, self.tick, fast, tf_buffer=self.tf_buffer)
         # Siempre: latcheados y de baja frecuencia
         self.create_subscription(String, 'geofence/status', self.on_geofence_status, LATCHED)
         self.create_subscription(PolygonStamped, 'geofence/polygon', self.on_polygon, LATCHED)
@@ -188,6 +189,7 @@ class RandomWalk(Node):
         if active:
             v, w = self.core.update(self.build_inputs(now), now)
             v, w = self.boost.apply(v, w, now, self.core.state == FORWARD)
+            self.core.credit_turn(self.boost.turn_extra(self.period))   # el impulso de giro no agranda el angulo
             self.boost_note.update(self.boost.active)
             cmd = Twist()
             cmd.linear.x = float(v)

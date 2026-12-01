@@ -10,10 +10,10 @@ random_walk:
     linear: 0.2                    # m/s (nav.launch.py lo pisa con auto_linear_speed)
     backup_speed: 0.15             # m/s
     backup_distance: 0.35          # m
-    # Giro en el lugar como el seguidor: entre min_turn y max_angular (a 0,6 el robot no giraba en el piso)
-    turn_speed: 1.0                # rad/s
-    max_angular: 1.0
-    min_turn: 0.9
+    # Giro en el lugar como el seguidor: entre min_turn y max_angular (a 0,6 no giraba en el piso; a 1,0 tampoco en el pasto)
+    turn_speed: 1.5                # rad/s
+    max_angular: 1.5
+    min_turn: 1.4
     # Giro en arco (pasto, donde no gira en el lugar). nav.launch.py lo pisa con arc_turn:=true|false (por defecto false).
     # Gira avanzando a v = max(arc_linear, |w| * wheel_separation / 2) con la misma w: ninguna rueda va hacia atras
     # (con w = 0,9-1,0 rad/s y 0,355 m entre ruedas: 0,16-0,18 m/s, pivotea sobre la rueda interior)

@@ -21,10 +21,10 @@ waypoint_follower:
     max_linear: 0.2             # m/s
     # Giro: en el suelo 0,6 rad/s no alcanzaba para girar en el lugar (prueba del 29/11). safety_gate deja
     # pasar hasta 1,5 rad/s y twist_mux no limita; el techo real es el PWM del firmware (tope 255, firmware/lib/pid/WheelPwm.h)
-    max_angular: 1.0            # rad/s
+    max_angular: 1.5            # rad/s (en el pasto a 1,0 no giraba)
     # Pisos para la zona muerta del PWM (0 = sin piso). El de giro es como el minimo de la app (0,8 rad/s)
     min_linear: 0.05            # m/s al avanzar
-    min_turn: 0.9               # rad/s al girar en el lugar
+    min_turn: 1.4               # rad/s al girar en el lugar
     rotate_in_place_angle: 0.7  # rad: por encima gira en el lugar antes de avanzar
     # Giro en arco (pasto, donde no gira en el lugar). nav.launch.py lo pisa con arc_turn:=true|false (por defecto false).
     # Gira avanzando a v = max(arc_linear, |w| * wheel_separation / 2) con la misma w: ninguna rueda va hacia atras
@@ -37,7 +37,7 @@ waypoint_follower:
     # Reintentos antes de ERROR no_progress (avisa follower:no_progress_retry): girando, el 1o gira a
     # recovery_angular; los demas (y al conducir) avanzan a recovery_linear. Cada uno dura recovery_time_s
     max_recoveries: 2
-    recovery_angular: 1.4       # rad/s (puede superar a max_angular; safety_gate limita a 1,5)
+    recovery_angular: 1.5       # rad/s (safety_gate limita a 1,5)
     recovery_linear: 0.08       # m/s
     recovery_time_s: 2.0
     tf_abort_s: 3.0             # s sin pose -> ERROR (antes de eso publica cero)

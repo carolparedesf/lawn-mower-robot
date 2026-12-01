@@ -22,9 +22,9 @@ waypoint_follower:
     max_linear: 0.2
     # Giro en el lugar entre 0,9 y 1,0 rad/s (0,6 no alcanzaba para girar en el suelo); sin recortes despues:
     # twist_mux no limita, safety_gate hasta 1,5, potential_field no recorta un nominal mayor que su max_turn
-    max_angular: 1.0
+    max_angular: 1.5            # giro en el lugar 1,4-1,5 rad/s (en el pasto a 1,0 no giraba; 1,5 = joystick en manual)
     min_linear: 0.05
-    min_turn: 0.9
+    min_turn: 1.4
     rotate_in_place_angle: 0.7
     # Giro en arco (pasto, donde no gira en el lugar). nav.launch.py lo pisa con arc_turn:=true|false (por defecto false).
     # Gira avanzando a v = max(arc_linear, |w| * wheel_separation / 2) con la misma w: ninguna rueda va hacia atras
@@ -34,7 +34,7 @@ waypoint_follower:
     slowdown_radius: 0.6
     progress_timeout: 20.0
     max_recoveries: 2           # reintentos antes de ERROR no_progress (aviso follower:no_progress_retry)
-    recovery_angular: 1.4
+    recovery_angular: 1.5       # = tope de safety_gate (el impulso de giro ya pide 2,0 al empezar cada giro)
     recovery_linear: 0.08
     recovery_time_s: 2.0
     tf_abort_s: 3.0

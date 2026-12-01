@@ -1,16 +1,17 @@
 """Velocidad de giro comun a los algoritmos (waypoint_follower, random_walk, perimeter).
 
-En el piso, a 0,6 rad/s el robot no llegaba a girar en el lugar (zona muerta del PWM; prueba del 29/11). Todo giro en el
-lugar va entre min_turn (0,9) y max_angular (1,0) rad/s, como el minimo de 0,8 rad/s de la app en manual. safety_gate
-deja pasar hasta 1,5 y twist_mux no limita.
+En el piso, a 0,6 rad/s el robot no llegaba a girar en el lugar (zona muerta del PWM; prueba del 29/11) y en el pasto
+tampoco a 0,9-1,0 (prueba del 30/11), pero si con el maximo del joystick en manual (1,5). Todo giro en el lugar va entre
+min_turn (1,4) y max_angular (1,5) rad/s. safety_gate deja pasar hasta 1,5 (2,0 durante el impulso de giro, ver
+start_boost.py) y twist_mux no limita.
 
 Giro en arco (arc_turn, para el pasto, donde el robot no gira en el lugar): en vez de v = 0 se avanza a la vez, con la
 MISMA velocidad angular. Para que ninguna rueda vaya hacia atras la rueda interior tiene que ir a v - |w| * b / 2 >= 0,
-asi que v = max(arc_linear, |w| * wheel_separation / 2). Con b = 0,355 m y w = 0,9-1,0 rad/s eso da 0,16-0,18 m/s:
+asi que v = max(arc_linear, |w| * wheel_separation / 2). Con b = 0,355 m y w = 1,4-1,5 rad/s eso da 0,25-0,27 m/s:
 la rueda interior queda casi quieta y el robot pivotea sobre ella (radio b / 2 = 0,18 m).
 """
-MAX_ANGULAR = 1.0       # rad/s
-MIN_TURN = 0.9          # rad/s: minimo efectivo al girar en el lugar
+MAX_ANGULAR = 1.5       # rad/s (= maximo del joystick en manual, que en el pasto si gira)
+MIN_TURN = 1.4          # rad/s: minimo efectivo al girar en el lugar
 ARC_LINEAR = 0.09       # m/s: piso de la velocidad lineal del giro en arco
 WHEEL_SEPARATION = 0.355   # m (config/robot_geometry.yaml)
 

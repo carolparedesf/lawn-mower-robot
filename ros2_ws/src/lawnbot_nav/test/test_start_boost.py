@@ -146,3 +146,120 @@ class GateBoostTests(unittest.TestCase):
         for a in (False, False, True, True, False, False):
             n.update(a)
         self.assertEqual(sent, [True, True, False])                         # true mientras dura y un false al final
+
+
+class TurnBoostTests(unittest.TestCase):
+    """Impulso de GIRO: al empezar cada giro en el lugar, 2,0 rad/s por 0,6 s y despues el giro normal."""
+
+    def on(self, **kw):
+        return StartBoost(StartBoostParams(enabled=True, turn_enabled=True, **kw))
+
+    def turn_run(self, b, seq, t0=0.0):
+        out, n = [], 0
+        for v, w, secs in seq:
+            for _ in range(int(round(secs / DT))):
+                t = round(t0 + n * DT, 9)
+                vo, wo = b.apply(v, w, t, True)
+                out.append((t, vo, wo, b.turn_extra(DT)))
+                n += 1
+        return out
+
+    def test_cada_giro_en_el_lugar_empieza_con_2_0_por_0_6_s(self):
+        b = self.on()
+        out = self.turn_run(b, [(0.3, 0.0, 1.0), (0.0, 1.5, 1.5), (0.3, 0.0, 1.0), (0.0, -1.5, 1.5)])
+        first = [w for t, v, w, _ in out if 1.0 <= t < 2.5]
+        second = [w for t, v, w, _ in out if 3.5 <= t < 5.0]
+        self.assertEqual(sum(1 for w in first if w == 2.0), 12)               # 0,6 s a 20 Hz
+        self.assertTrue(all(w == 1.5 for w in first[12:]))
+        self.assertEqual(sum(1 for w in second if w == -2.0), 12)             # el siguiente giro (otro sentido) tambien
+        self.assertTrue(all(w == -1.5 for w in second[12:]))
+
+    def test_no_cambia_la_lineal_y_no_baja_un_giro_mayor(self):
+        b = self.on()
+        self.assertEqual(b.apply(0.0, 2.5, 0.0, True), (0.0, 2.5))
+        b2 = self.on()
+        v, w = b2.apply(0.0, -1.4, 0.0, True)
+        self.assertEqual((v, w), (0.0, -2.0))
+
+    def test_no_en_arco_ni_avanzando(self):
+        b = self.on()
+        out = self.turn_run(b, [(0.27, 1.5, 1.0), (0.2, 0.3, 1.0)])               # giro en arco y curva de crucero
+        self.assertTrue(all(abs(w) <= 1.5 for _, _, w, _ in out))
+
+    def test_cambio_de_sentido_es_otro_impulso_y_seguir_girando_no(self):
+        b = self.on()
+        out = self.turn_run(b, [(0.0, 1.5, 2.0)])
+        self.assertEqual(sum(1 for _, _, w, _ in out if w == 2.0), 12)        # un solo impulso en 2 s de giro
+
+    def test_apagado(self):
+        b = StartBoost(StartBoostParams(enabled=True, turn_enabled=False))
+        self.assertEqual(b.apply(0.0, 1.5, 0.0, True), (0.0, 1.5))
+        self.assertFalse(StartBoostParams().turn_enabled)                     # el nodo solo, sin nav.launch.py
+
+    def test_avisa_por_start_boost_y_el_extra_de_angulo(self):
+        b = self.on()
+        b.apply(0.0, 1.5, 0.0, True)
+        self.assertTrue(b.active)
+        self.assertAlmostEqual(b.turn_extra(0.05), 0.5 * 0.05)                # (2,0 - 1,5) * dt
+        b.apply(0.0, 1.5, 0.7, True)
+        self.assertFalse(b.active)
+        self.assertEqual(b.turn_extra(0.05), 0.0)
+
+    def test_arm_rearma_el_giro(self):
+        b = self.on()
+        b.apply(0.0, 1.5, 0.0, True)
+        b.apply(0.0, 1.5, 0.7, True)
+        b.arm(1.0)                                                            # parado (submodo reactivado)
+        self.assertEqual(b.apply(0.0, 1.5, 1.0, True)[1], 2.0)
+
+
+class TurnAngleCreditTests(unittest.TestCase):
+    """random_walk y perimeter giran por tiempo: con el impulso de giro el angulo total ordenado no cambia."""
+
+    def integrate(self, core, inputs_fn, b, state_turn, t_end=10.0):
+        t, angle, turning = 0.0, 0.0, False
+        while t < t_end:
+            v, w = core.update(inputs_fn(t), t)
+            v, w = b.apply(v, w, t, False)
+            core.credit_turn(b.turn_extra(DT))
+            if core.state in state_turn:
+                angle += abs(w) * DT
+                turning = True
+            elif turning:
+                break
+            t += DT
+        return angle
+
+    def test_random_walk(self):
+        from lawnbot_nav.random_walk_logic import TURN, RandomWalkCore, RandomWalkInputs, RandomWalkParams
+        for boost in (False, True):
+            core = RandomWalkCore(RandomWalkParams(turn_speed=1.5, max_angular=1.5, min_turn=1.4), seed=3)
+            b = StartBoost(StartBoostParams(enabled=True, turn_enabled=boost))
+            inp = lambda t: RandomWalkInputs(sonar_min=0.3 if 0.1 <= t < 0.2 else 1.5, sensors_ok=True,   # noqa: E731
+                                             edge_distance=3.0, geofence_ok=True)
+            angle = self.integrate(core, inp, b, (TURN,))
+            self.assertAlmostEqual(angle, abs(core.last_turn_angle), delta=1.5 * DT + 1e-6, msg=boost)
+
+    def test_perimetral_giro_tras_contacto(self):
+        import math
+        from lawnbot_nav.perimeter_logic import CONTACT_TURN, PerimeterCore, PerimeterInputs, PerimeterParams
+        p = PerimeterParams(max_angular=1.5, min_turn=1.4, contact_turn_speed=1.5)
+        for boost in (False, True):
+            core = PerimeterCore(p, seed=1)
+            b = StartBoost(StartBoostParams(enabled=True, turn_enabled=boost))
+            inp = lambda t: PerimeterInputs(sensors_ok=True, center_range=1.5, side_bumper=0.1 <= t < 0.15)   # noqa: E731
+            angle = self.integrate(core, inp, b, (CONTACT_TURN,))
+            self.assertAlmostEqual(angle, math.radians(p.contact_turn_angle_deg), delta=2.0 * DT + 1e-6, msg=boost)
+
+
+class GateTurnBoostTests(unittest.TestCase):
+    def test_tope_angular_en_la_ventana(self):
+        from lawnbot_nav.safety_logic import SafetyParams, SafetyState, apply_safety
+        p = SafetyParams(max_angular=1.5)
+        s = SafetyState(sonar_ranges={'center': 1.5})
+        self.assertEqual(apply_safety(0.0, 2.0, s, p)[1], 1.5)                                   # sin impulso
+        self.assertEqual(apply_safety(0.0, 2.0, s, p, boost=True, boost_max_angular=2.0)[1], 2.0)
+        self.assertEqual(apply_safety(0.0, 3.0, s, p, boost=True, boost_max_angular=2.0)[1], 2.0)
+        for kw in (dict(imu_lost_auto=True), dict(outside_fence_auto=True)):                    # frena igual
+            st = SafetyState(sonar_ranges={'center': 1.5}, **kw)
+            self.assertEqual(apply_safety(0.0, 2.0, st, p, boost=True, boost_max_angular=2.0)[1], 0.0, kw)

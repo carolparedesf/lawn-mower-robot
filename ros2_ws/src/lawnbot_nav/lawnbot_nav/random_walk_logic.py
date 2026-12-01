@@ -231,6 +231,12 @@ class RandomWalkCore:
             return self._turn(self.turn_sign * self.turn_w)
         return p.recover_speed, max(-0.3, min(0.3, angle))       # arco avanzando (no es giro en el lugar)
 
+    def credit_turn(self, angle: float) -> None:
+        """Angulo [rad] ya girado de mas (impulso de giro del nodo): el GIRAR por tiempo termina antes, asi el angulo
+        total ordenado es el elegido. Fuera de TURN no hace nada (los giros de RECOVER se corrigen con el rumbo)."""
+        if self.state == TURN and angle > 0.0:
+            self.until -= angle / self.turn_w
+
     def _turn(self, w: float):
         """Giro en el lugar, o en arco con arc_turn (turn_limits.turn_command)."""
         return turn_command(w, self.p.arc_turn, self.p.arc_linear, self.p.wheel_separation)

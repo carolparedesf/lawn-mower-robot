@@ -108,8 +108,9 @@ class Perimeter(Node):
                  for name in BUMPER_FRONT + ('bumper/B3_left', 'bumper/B4_right', BUMPER_BACK)]
         # opcional: perimeter funciona sin cerco (sin geofence_node no espera por este dato)
         fast.append(Sub(Float32, 'geofence/distance_to_edge', self.on_edge, 10, required=False))
+        self.period = 1.0 / gp('rate_hz').value
         self.res = ActiveResources(
-            self, 1.0 / gp('rate_hz').value, self.tick, fast, tf_buffer=self.tf_buffer,
+            self, self.period, self.tick, fast, tf_buffer=self.tf_buffer,
             tf_ready=lambda: lookup_pose(self, self.tf_buffer, self.frame_id, self.base_frame,
                                          self.pose_timeout) is not None)
         # Siempre: latcheados
@@ -200,6 +201,7 @@ class Perimeter(Node):
             # Solo buscando el borde derecho (SEARCH_FORWARD). En FOLLOW no: despues de cada giro por contacto curva hacia la
             # pared, y a 0,5 m/s el chasis la golpearia entre dos lecturas del bumper (5 Hz). Nunca en contactos ni esquinas
             v, w = self.boost.apply(v, w, now, self.core.state == SEARCH_FORWARD)
+            self.core.credit_turn(self.boost.turn_extra(self.period))   # el impulso de giro no agranda el angulo
             self.boost_note.update(self.boost.active)
             cmd = Twist()
             cmd.linear.x = float(v)

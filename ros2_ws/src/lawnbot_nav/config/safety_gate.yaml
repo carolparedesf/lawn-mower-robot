@@ -54,6 +54,9 @@ safety_gate:
     # cerco, timeouts e IMU frenan igual durante el impulso.
     start_boost_max_linear: 0.5
     start_boost_max_time: 1.0
+    # Impulso de GIRO (2,0 rad/s por 0,6 s al empezar cada giro en el lugar de los automaticos): en la ventana el tope
+    # angular sube de max_angular (1,5) a esto. Fuera de la ventana sigue 1,5.
+    start_boost_max_angular: 2.0
     # Topic de cada sonar. Vacio = <sonar_topic_prefix>/<left|center|right>. nav.launch.py pone el prefijo en
     # sonar_filtered (use_sonar_filter:=true, por defecto) o sonar (sin filtro)
     sonar_topic_prefix: sonar

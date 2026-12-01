@@ -438,6 +438,16 @@ class PerimeterCore:
         self.state = SEARCH_TURN
         self.search_until = now + magnitude / self.search_w
 
+    def credit_turn(self, angle: float) -> None:
+        """Angulo [rad] ya girado de mas (impulso de giro del nodo): los giros por tiempo (tras un contacto y hacia el
+        interior en la busqueda) terminan antes y el angulo total ordenado no cambia. La esquina gira hasta despejar."""
+        if angle <= 0.0:
+            return
+        if self.state == CONTACT_TURN:
+            self.state_since -= angle / self.contact_w
+        elif self.state == SEARCH_TURN:
+            self.search_until -= angle / self.search_w
+
     def _turn(self, w: float):
         """Giro en el lugar, o en arco con arc_turn (turn_limits.turn_command)."""
         return turn_command(w, self.p.arc_turn, self.p.arc_linear, self.p.wheel_separation)
