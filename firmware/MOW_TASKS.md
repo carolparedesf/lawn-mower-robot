@@ -46,6 +46,15 @@ Arrancar cuesta mas que mantenerse andando (friccion estatica, pasto). Por rueda
   y uno en curso se corta en el mismo ciclo (PWM 0, integral 0).
 - **Apagado** (`WHEEL_KICK_ENABLED = false`) para no encimarlo con el breakaway; el codigo queda y `true` lo vuelve a prender. Tests: `test/host/test_pid.cpp` (rueda simulada con friccion estatica).
 
+## Pruebas de ruedas sin micro-ROS (de gonzalezf333)
+
+Con el robot **levantado**; cualquier tecla o un bumper frena. Monitor serie a 115200.
+
+    pio run -e test_pwm_min -t upload && pio device monitor -e test_pwm_min        # PWM de arranque y parada por rueda
+    pio run -e test_pid_vuelta -t upload && pio device monitor -e test_pid_vuelta  # PID: N vueltas por velocidad o posicion
+
+Despues, volver a cargar `mow_tasks`.
+
 ## Cargar
 
     pio run -e mow_tasks -t upload     # tareas
