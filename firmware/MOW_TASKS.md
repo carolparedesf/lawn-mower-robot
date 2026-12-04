@@ -43,7 +43,7 @@ Arrancar cuesta mas que mantenerse andando (friccion estatica, pasto). Por rueda
 - Giro en el lugar: cada rueda en su sentido. Giro en arco: la rueda interior (ref ~0) no recibe impulso.
 - Referencia 0 o accionamiento deshabilitado (e-stop, levantado, timeout de `/cmd_vel`, bateria baja): nunca hay impulso
   y uno en curso se corta en el mismo ciclo (PWM 0, integral 0).
-- `WHEEL_KICK_ENABLED = false` lo apaga. Tests: `test/host/test_pid.cpp` (rueda simulada con friccion estatica).
+- **Apagado** (`WHEEL_KICK_ENABLED = false`) para no encimarlo con el breakaway; el codigo queda y `true` lo vuelve a prender. Tests: `test/host/test_pid.cpp` (rueda simulada con friccion estatica).
 
 ## Cargar
 

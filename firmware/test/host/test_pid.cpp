@@ -198,7 +198,7 @@ struct StickyWheel {
     }
 };
 
-static WheelKickConfig kick_cfg(bool enabled = WHEEL_KICK_ENABLED) {
+static WheelKickConfig kick_cfg(bool enabled = true) {                 // prendido para probarlo
     return WheelKickConfig{enabled, WHEEL_KICK_STUCK_RADS, WHEEL_KICK_STUCK_MS, WHEEL_KICK_MS,
                            WHEEL_KICK_MOVING_RADS, WHEEL_KICK_RETRY_WAIT_MS, WHEEL_KICK_I_PRELOAD_PWM};
 }
@@ -387,7 +387,7 @@ static void test_kick_sin_impulso_si_gira_o_esta_apagado() {
 }
 
 static void test_kick_constantes() {
-    CHECK(WHEEL_KICK_ENABLED);
+    CHECK(!WHEEL_KICK_ENABLED);                                       // apagado en el firmware; el codigo se prueba igual
     CHECK(WHEEL_KICK_STUCK_MS == 100 && WHEEL_KICK_MS == 300 && WHEEL_KICK_RETRY_WAIT_MS == 300);
     CHECK(WHEEL_KICK_I_PRELOAD_PWM < WHEEL_PID_I_TERM_MAX);
 }

@@ -26,7 +26,7 @@ constexpr float WHEEL_PID_I_TERM_MAX = (float)WHEEL_PID_OUT_MAX;
 // WHEEL_KICK_MS o hasta que gira. Despues vuelve al PID con el termino integral precargado en WHEEL_KICK_I_PRELOAD_PWM;
 // si sigue trabada espera WHEEL_KICK_RETRY_WAIT_MS (con el PID) antes de otro intento. Referencia 0 o accionamiento
 // deshabilitado (e-stop, levantado, timeout de /cmd_vel, bateria baja): nunca hay impulso y se corta en el acto.
-constexpr bool     WHEEL_KICK_ENABLED        = true;    // false: sin impulso (PID solo, como antes)
+constexpr bool     WHEEL_KICK_ENABLED        = false;   // apagado: el arranque lo da el breakaway (no encimar los dos)
 constexpr float    WHEEL_KICK_STUCK_RADS     = 0.3f;    // avance en el sentido pedido por debajo = trabada (2,8 cm/s)
 constexpr uint32_t WHEEL_KICK_STUCK_MS       = 100;     // tiempo trabada antes del impulso
 constexpr uint32_t WHEEL_KICK_MS             = 300;     // duracion maxima del impulso
