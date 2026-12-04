@@ -48,6 +48,8 @@ void DiffDrive::stop()
 {
     cmd_v_ = 0;
     cmd_w_ = 0;
+    v_ramp_ = 0;
+    w_ramp_ = 0;
     right_.stop();
     left_.stop();
     right_.resetPID();
@@ -75,14 +77,23 @@ void DiffDrive::update(bool drive_enabled)
         enc_right_.getRadPerSec(1.0f);
         enc_left_.getRadPerSec(1.0f);
         if (!drive_enabled) {
+            v_ramp_ = 0;
+            w_ramp_ = 0;
             pwm_r_ = idleWheel(right_, kick_r_);
             pwm_l_ = idleWheel(left_, kick_l_);
         }
         return;
     }
     // ── Cinemática inversa ──────────────────────────
-    float vr = cmd_v_ + (cfg_.base_width * 0.5f) * cmd_w_;
-    float vl = cmd_v_ - (cfg_.base_width * 0.5f) * cmd_w_;
+    if (drive_enabled) {
+        v_ramp_ = rampUp(v_ramp_, cmd_v_, DIFFDRIVE_ACCEL_MAX * dt_real);
+        w_ramp_ = rampUp(w_ramp_, cmd_w_, DIFFDRIVE_ALPHA_MAX * dt_real);
+    } else {
+        v_ramp_ = 0.0f;
+        w_ramp_ = 0.0f;
+    }
+    float vr = v_ramp_ + (cfg_.base_width * 0.5f) * w_ramp_;
+    float vl = v_ramp_ - (cfg_.base_width * 0.5f) * w_ramp_;
 
     float wr_ref = vr / cfg_.wheel_radius;
     float wl_ref = vl / cfg_.wheel_radius;
@@ -108,6 +119,14 @@ void DiffDrive::update(bool drive_enabled)
     updateOdometry(wr_filt_ * cfg_.wheel_radius,
                    wl_filt_ * cfg_.wheel_radius,
                    dt_real);
+}
+
+// Subir de a max_step; bajar en el acto. Al cambiar de sentido: a 0 ya y desde ahi con rampa.
+float DiffDrive::rampUp(float current, float target, float max_step)
+{
+    if (current * target < 0.0f) current = 0.0f;
+    if (fabsf(target) <= fabsf(current)) return target;
+    return current + constrain(target - current, -max_step, max_step);
 }
 
 int DiffDrive::driveWheel(Motor& m, WheelKick& k, bool enabled, float ref, float meas, float dt, uint32_t now_ms)

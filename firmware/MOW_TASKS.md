@@ -26,6 +26,8 @@ KFF 16, breakaway 110, minimo 40 (derecha) / 65 (izquierda), PWM maximo 230.
 - PWM = minimo + KFF*|ref| + PID, en el sentido de la referencia: nunca sale en contra.
 - Breakaway: con la rueda quieta (< 0,3 rad/s) el minimo sube a 110.
 - Anti-windup: el integral satura donde satura el PWM (230).
+- Rampa de la orden SOLO al acelerar (0,6 m/s^2 y 3 rad/s^2, `DiffDrive.h`). Toda reduccion es inmediata, aunque quede
+  giro. Tests: `test/host/test_diffdrive.cpp` (el comando para compilarlo esta en su encabezado).
 - Protecciones sin cambios: e-stop, levantado, timeout de `/cmd_vel` (500 ms) y bateria baja ponen PWM 0 e integral 0.
 - `main.cpp` (env `mow`, respaldo) conserva sus ganancias, pero usa las mismas librerias.
 

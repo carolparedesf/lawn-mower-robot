@@ -16,6 +16,9 @@
 // por encima el lazo estuvo detenido y se resincroniza sin controlar.
 #define DIFFDRIVE_DT_MIN_S 0.005f
 #define DIFFDRIVE_DT_MAX_S 0.25f
+// Rampa de la referencia, SOLO al acelerar (valores de gonzalezf333). Frenar es inmediato, aunque quede giro.
+#define DIFFDRIVE_ACCEL_MAX  0.6f   // m/s^2  (0 -> 0.5 m/s en ~0.8 s)
+#define DIFFDRIVE_ALPHA_MAX  3.0f   // rad/s^2
 
 struct DiffDriveConfig {
     float wheel_radius;  // m
@@ -46,6 +49,8 @@ public:
     const WheelKick& rightKick() const { return kick_r_; }
     const WheelKick& leftKick()  const { return kick_l_; }
     void setCmdVel(float linear_x, float angular_z);
+    float getVRef() const { return v_ramp_; }   // orden despues de la rampa
+    float getWRef() const { return w_ramp_; }
     void stop();
     // drive_enabled = false (agente caido, e-stop, bateria baja...): PWM 0 e
     // integral 0, pero se siguen leyendo encoders y la odometria.
@@ -67,6 +72,8 @@ private:
 
     float cmd_v_;
     float cmd_w_;
+    float v_ramp_ = 0.0f;
+    float w_ramp_ = 0.0f;
     float wr_filt_;
     float wl_filt_;
     int   pwm_r_;
@@ -83,6 +90,7 @@ private:
 
     int   driveWheel(Motor& m, WheelKick& k, bool enabled, float ref, float meas, float dt, uint32_t now_ms);
     int   idleWheel(Motor& m, WheelKick& k);
+    static float rampUp(float current, float target, float max_step);
     float movingAvg(float* buf, float val);
     void  updateOdometry(float vr_ms, float vl_ms, float dt);
 };
