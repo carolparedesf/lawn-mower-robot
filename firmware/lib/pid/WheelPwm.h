@@ -1,23 +1,26 @@
-// Tope de PWM de las ruedas de traccion (env mow_tasks, src/main_tasks.cpp). Sin Arduino: lo usan los tests de host.
+// Ganancias y limites del PID de las ruedas de traccion (env mow_tasks y test_pid_vuelta). Sin Arduino: lo usan los
+// tests de host. Valores de gonzalezf333 (2d5dccd), probados por el en el robot.
 //
-// Cadena: salida del PID u en [-WHEEL_PID_OUT_MAX, WHEEL_PID_OUT_MAX] -> PID::apply_deadzone le suma WHEEL_PWM_MIN
-// (con orden != 0) y recorta a WHEEL_PWM_MAX -> Motor::setPWM recorta otra vez a WHEEL_PWM_MAX -> ledcWrite (8 bits).
-// Antes: salida del PID 160 + minimo 70 = 230 de 255, y el termino integral topeado en 80.
+// Cadena: PWM = minimo + KFF*|ref| + PID, en el sentido de la referencia y recortado a WHEEL_PWM_MAX. Con la rueda quieta
+// el minimo sube a WHEEL_BREAKAWAY. La salida del PID se limita a WHEEL_PID_OUT_MAX y, en el sentido de la referencia,
+// a lo que quede hasta WHEEL_PWM_MAX (anti-windup, PID::compute).
 #ifndef WHEEL_PWM_H
 #define WHEEL_PWM_H
 
 #include <stdint.h>
 
-// PWM maximo que llega al driver. 8 bits de resolucion (MOTOR_PWM_RES): 255 = 100 % de duty. CAMBIAR AQUI.
-constexpr int WHEEL_PWM_MAX = 255;
-// PWM minimo para vencer la friccion: se suma a la salida del PID cuando la orden no es 0.
-constexpr int WHEEL_PWM_MIN = 70;
-// Limite de la salida del PID: con el minimo sumado llega justo a WHEEL_PWM_MAX. Es tambien el umbral de saturacion
-// del anti-windup (integracion condicional en PID::compute), asi coincide con la saturacion real del actuador.
-constexpr int WHEEL_PID_OUT_MAX = WHEEL_PWM_MAX - WHEEL_PWM_MIN;
-// Tope del termino integral (Ki * integral) [PWM]: toda la salida del PID. En el pasto el esfuerzo de regimen lo sostiene
-// la integral (el termino P tiende a 0 con el error); con el tope en 80 la rueda no pasaba de 70 + 80 + P.
-constexpr float WHEEL_PID_I_TERM_MAX = (float)WHEEL_PID_OUT_MAX;
+// PWM maximo que llega al driver (8 bits: 255 = 100 % de duty)
+constexpr int WHEEL_PWM_MAX = 230;
+// Ordenada de la prealimentacion por rueda (no es el umbral de friccion)
+constexpr int WHEEL_PWM_MIN_DER = 40;
+constexpr int WHEEL_PWM_MIN_IZQ = 65;
+constexpr float WHEEL_KFF = 16.0f;        // PWM por rad/s
+constexpr int WHEEL_BREAKAWAY = 110;      // PWM minimo con la rueda quieta (0 = apagado)
+constexpr float WHEEL_KP = 12.0f;
+constexpr float WHEEL_KI = 30.0f;
+constexpr float WHEEL_KD = 0.0f;
+constexpr int WHEEL_PID_OUT_MAX = 160;    // limite de la salida del PID
+constexpr float WHEEL_PID_I_TERM_MAX = 100.0f;   // tope del termino integral (Ki*integral) [PWM]
 
 // ── Arranque con impulso (kick), por rueda: lib/pid/WheelKick.h ─────────────────────────────────────────────────────
 // Arrancar cuesta mas que mantenerse andando (friccion estatica, pasto). Si una rueda tiene referencia != 0 y esta
@@ -32,13 +35,15 @@ constexpr uint32_t WHEEL_KICK_STUCK_MS       = 100;     // tiempo trabada antes 
 constexpr uint32_t WHEEL_KICK_MS             = 300;     // duracion maxima del impulso
 constexpr float    WHEEL_KICK_MOVING_RADS    = 0.5f;    // el impulso termina antes si gira a min(esto, |ref|) en el sentido pedido
 constexpr uint32_t WHEEL_KICK_RETRY_WAIT_MS  = 300;     // si sigue trabada: espera (con el PID) antes de otro intento
-constexpr float    WHEEL_KICK_I_PRELOAD_PWM  = 90.0f;   // termino integral al volver al PID (no "cargado de mas": < 185)
+constexpr float    WHEEL_KICK_I_PRELOAD_PWM  = 90.0f;   // termino integral al volver al PID (menor que su tope)
 
 static_assert(WHEEL_KICK_MS <= 500, "el impulso dura como maximo 500 ms");
 static_assert(WHEEL_KICK_I_PRELOAD_PWM >= 0.0f && WHEEL_KICK_I_PRELOAD_PWM <= WHEEL_PID_I_TERM_MAX,
               "la precarga del integral no puede pasar su tope");
 
 static_assert(WHEEL_PWM_MAX > 0 && WHEEL_PWM_MAX <= 255, "WHEEL_PWM_MAX: 8 bits de resolucion (0..255)");
-static_assert(WHEEL_PWM_MIN >= 0 && WHEEL_PWM_MIN < WHEEL_PWM_MAX, "WHEEL_PWM_MIN debe ser menor que WHEEL_PWM_MAX");
+static_assert(WHEEL_PWM_MIN_DER >= 0 && WHEEL_PWM_MIN_DER < WHEEL_PWM_MAX, "minimo derecho fuera de rango");
+static_assert(WHEEL_PWM_MIN_IZQ >= 0 && WHEEL_PWM_MIN_IZQ < WHEEL_PWM_MAX, "minimo izquierdo fuera de rango");
+static_assert(WHEEL_BREAKAWAY >= 0 && WHEEL_BREAKAWAY < WHEEL_PWM_MAX, "breakaway fuera de rango");
 
 #endif

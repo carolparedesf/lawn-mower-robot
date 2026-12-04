@@ -77,10 +77,9 @@ static_assert(ODOM_PUB_HZ >= 1 && ODOM_PUB_HZ <= CONTROL_HZ,
 #define BUZZER_PIN 2
 
 // ── Motores (mismos pines, canales y ganancias que main.cpp) ────────────────
-// Tope de PWM: lib/pid/WheelPwm.h (WHEEL_PWM_MAX 255, minimo 70, salida del PID 185, termino integral 185).
-// Antes: PWM final 230 (salida del PID 160 + minimo 70) y termino integral 80: en el pasto el robot no se movia.
-Motor motor_der(18, 19, 0, 1, WHEEL_PWM_MIN, WHEEL_PWM_MAX, 1.4f, 15.0f, 0.5f, 0.02f, WHEEL_PID_I_TERM_MAX);
-Motor motor_izq(26, 27, 2, 3, WHEEL_PWM_MIN, WHEEL_PWM_MAX, 2.4f, 15.0f, 0.5f, 0.02f, WHEEL_PID_I_TERM_MAX);
+// Ganancias y limites: lib/pid/WheelPwm.h (la prealimentacion y el breakaway se configuran en setup()).
+Motor motor_der(18, 19, 0, 1, WHEEL_PWM_MIN_DER, WHEEL_PWM_MAX, WHEEL_KP, WHEEL_KI, WHEEL_KD, 0.02f, WHEEL_PID_I_TERM_MAX);
+Motor motor_izq(26, 27, 2, 3, WHEEL_PWM_MIN_IZQ, WHEEL_PWM_MAX, WHEEL_KP, WHEEL_KI, WHEEL_KD, 0.02f, WHEEL_PID_I_TERM_MAX);
 static_assert(WHEEL_PWM_MAX <= (1 << MOTOR_PWM_RES) - 1, "WHEEL_PWM_MAX supera la resolucion del PWM");
 
 // ── Encoders ────────────────────────────────────────────────────────────────
@@ -644,7 +643,9 @@ void setup()
 {
     Serial.begin(921600);
 
-    robot.setPwmLimit(WHEEL_PID_OUT_MAX);   // salida del PID hasta 185: con el minimo (70) llega a 255
+    robot.setPwmLimit(WHEEL_PID_OUT_MAX);
+    motor_der.setFeedforward(WHEEL_KFF, WHEEL_BREAKAWAY);
+    motor_izq.setFeedforward(WHEEL_KFF, WHEEL_BREAKAWAY);
     // Arranque con impulso por rueda (constantes en lib/pid/WheelPwm.h; WHEEL_KICK_ENABLED = false lo apaga)
     robot.setKick(WheelKickConfig{WHEEL_KICK_ENABLED, WHEEL_KICK_STUCK_RADS, WHEEL_KICK_STUCK_MS, WHEEL_KICK_MS,
                                   WHEEL_KICK_MOVING_RADS, WHEEL_KICK_RETRY_WAIT_MS, WHEEL_KICK_I_PRELOAD_PWM});

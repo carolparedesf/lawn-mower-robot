@@ -61,6 +61,11 @@ int Motor::applyDeadzone(float u, float ref, float meas)
     return pid_.apply_deadzone(u, ref, meas);
 }
 
+void Motor::setFeedforward(float kff, int breakaway)
+{
+    pid_.setFeedforward(kff, breakaway);
+}
+
 void Motor::updateGains(float kp, float ki, float kd)
 {
     pid_.updateConstants(kp, ki, kd);

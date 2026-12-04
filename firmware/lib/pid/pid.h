@@ -10,6 +10,8 @@ class PID
 		float compute(float reference, float measured, float dt);   // dt real [s]
 		// PWM final: salida del PID + minimo EN EL SENTIDO DE LA REFERENCIA (nunca en contra)
 		int apply_deadzone(float out, float ref, float meas);
+		// Prealimentacion: minimo = pwm_min + kff*|ref|. breakaway: minimo mientras la rueda esta quieta. 0, 0 = apagado
+		void setFeedforward(float kff, int breakaway);
 		void reset();
 		// Fija el termino integral (Ki*integral) en `i_term_pwm` [PWM], acotado a su tope (arranque con impulso).
 		void preloadIntegralPwm(float i_term_pwm);
@@ -33,5 +35,7 @@ class PID
 		float derivative_;
 		float prev_measured_;
 		bool  has_prev_;
+		float kff_ = 0.0f;
+		int   breakaway_ = 0;
 };
 #endif

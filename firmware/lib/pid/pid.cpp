@@ -81,9 +81,16 @@ float PID::compute(float reference, float measured, float dt)
 
 float PID::feedforward(float ref, float meas) const
 {
-	(void)ref;
-	(void)meas;
-	return (float)minPWM_;
+	float ff = minPWM_ + kff_ * fabsf(ref);
+	// Golpe de arranque: con la rueda quieta (friccion estatica > dinamica)
+	if (breakaway_ > 0 && fabsf(meas) < 0.3f && ff < breakaway_) ff = (float)breakaway_;
+	return ff;
+}
+
+void PID::setFeedforward(float kff, int breakaway)
+{
+	kff_ = kff;
+	breakaway_ = breakaway;
 }
 
 // Suma el minimo para vencer la friccion en el sentido de la REFERENCIA. Antes el
