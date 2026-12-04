@@ -50,17 +50,24 @@ float PID::compute(float reference, float measured, float dt)
 	// Integral candidata, limitada para que su termino no pase de integralMaxPwm_
 	float integral_new = constrain(integral_ + error * dt, -integralMax_, integralMax_);
 
+	// Limites de la salida. En el sentido de la referencia no puede pasar de lo que
+	// queda hasta maxPWM_ despues del minimo: asi el anti-windup satura donde satura
+	// el actuador.
+	float room = fmaxf(0.0f, maxPWM_ - feedforward(reference, measured));
+	float hi = (reference > 0.0f) ? fminf(outLimit_, room) : outLimit_;
+	float lo = (reference < 0.0f) ? -fminf(outLimit_, room) : -outLimit_;
+
 	// Anti-windup (integracion condicional): si con la integral candidata la salida
 	// pasa el limite y el error empuja hacia esa saturacion, se integra SOLO hasta
 	// que la salida toque el limite (antes se descartaba el paso entero y la salida
 	// quedaba un escalon por debajo del tope: 184 de 185 -> PWM 253 de 255).
 	// Nunca se integra mas alla ni se descarga la integral por esto.
 	float out_unsat = p + ki_ * integral_new + d;
-	bool pushing_sat = (fabsf(out_unsat) > outLimit_) && (out_unsat * error > 0.0f);
+	bool pushing_sat = (out_unsat > hi && error > 0.0f) || (out_unsat < lo && error < 0.0f);
 	if (!pushing_sat) {
 		integral_ = integral_new;
 	} else if (ki_ > 0.0f) {
-		float edge = (copysignf(outLimit_, out_unsat) - p - d) / ki_;   // integral con salida = +-limite
+		float edge = ((error > 0.0f ? hi : lo) - p - d) / ki_;   // integral con salida = limite
 		if (error > 0.0f)
 			integral_ = fmaxf(integral_, fminf(integral_new, edge));
 		else
@@ -69,15 +76,25 @@ float PID::compute(float reference, float measured, float dt)
 	}
 
 	float out = p + ki_ * integral_ + d;
-	return constrain(out, -outLimit_, outLimit_);
+	return constrain(out, lo, hi);
 }
 
-// suma umbral minimo para vencer friccion
-int PID::apply_deadzone(float out) 
+float PID::feedforward(float ref, float meas) const
 {
-  if (out >  0.5f) return constrain((int)out + minPWM_,  0, maxPWM_);
-  if (out < -0.5f) return constrain((int)out - minPWM_, -maxPWM_, 0);
-  return 0;
+	(void)ref;
+	(void)meas;
+	return (float)minPWM_;
+}
+
+// Suma el minimo para vencer la friccion en el sentido de la REFERENCIA. Antes el
+// signo salia de la salida del PID: con la rueda apenas por encima de la referencia
+// el PWM saltaba de +min a -min (reversa). Ahora el PID solo puede bajarlo hasta 0.
+int PID::apply_deadzone(float out, float ref, float meas)
+{
+	if (ref == 0.0f) return 0;
+	float ff = feedforward(ref, meas);
+	if (ref > 0.0f) return constrain((int)(out + ff), 0, maxPWM_);
+	return constrain((int)(out - ff), -maxPWM_, 0);
 }
 
 // limpia estado interno del controlador

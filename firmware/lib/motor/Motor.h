@@ -19,7 +19,7 @@ public:
     void  stop();
     void  resetPID();   // integral y derivada a 0
     void  setOutputLimit(float limit);   // limite de salida del PID (anti-windup)
-    int   applyDeadzone(float u);
+    int   applyDeadzone(float u, float ref, float meas);
     float compute(float ref_rads, float meas_rads, float dt);
     void  updateGains(float kp, float ki, float kd);
     PID&  pid() { return pid_; }   // para el paso de control con impulso (WheelKick.h)

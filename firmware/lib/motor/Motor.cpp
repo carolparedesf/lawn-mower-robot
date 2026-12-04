@@ -56,9 +56,9 @@ float Motor::compute(float ref_rads, float meas_rads, float dt)
     return pid_.compute(ref_rads, meas_rads, dt);
 }
 
-int Motor::applyDeadzone(float u)
+int Motor::applyDeadzone(float u, float ref, float meas)
 {
-    return pid_.apply_deadzone(u);
+    return pid_.apply_deadzone(u, ref, meas);
 }
 
 void Motor::updateGains(float kp, float ki, float kd)

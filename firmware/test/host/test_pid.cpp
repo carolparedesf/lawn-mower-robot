@@ -37,13 +37,13 @@ struct Wheel {
 
 struct Result { float w; int pwm_max; int pwm_last; };
 
-// Lazo como DiffDrive::runWheel: u = PID (ya limitado a out_max), pwm = apply_deadzone(u)
+// Lazo como DiffDrive::runWheel: u = PID (ya limitado a out_max), pwm = apply_deadzone(u, ref, w)
 static Result run(PID& pid, Wheel& wheel, float ref, float seconds, float out_max) {
     Result r{0.0f, 0, 0};
     for (int i = 0; i < (int)(seconds / DT); i++) {
         float u = pid.compute(ref, wheel.w, DT);
         u = constrain(u, -out_max, out_max);
-        int pwm = pid.apply_deadzone(u);
+        int pwm = pid.apply_deadzone(u, ref, wheel.w);
         wheel.step(pwm, DT);
         if (std::abs(pwm) > std::abs(r.pwm_max)) r.pwm_max = pwm;
         r.pwm_last = pwm;
@@ -74,16 +74,44 @@ static void test_constantes() {
 
 static void test_zona_muerta_y_tope() {
     PID p = make_new();
-    CHECK(p.apply_deadzone(0.0f) == 0);                               // orden 0: PWM 0
-    CHECK(p.apply_deadzone(0.4f) == 0);
-    CHECK(p.apply_deadzone(1.0f) == 71);                              // el minimo se suma
-    CHECK(p.apply_deadzone(-1.0f) == -71);
-    CHECK(p.apply_deadzone((float)WHEEL_PID_OUT_MAX) == 255);         // todo el rango
-    CHECK(p.apply_deadzone(-(float)WHEEL_PID_OUT_MAX) == -255);
-    CHECK(p.apply_deadzone(1000.0f) == 255);                          // nunca mas que el tope
-    CHECK(p.apply_deadzone(-1000.0f) == -255);
+    CHECK(p.apply_deadzone(50.0f, 0.0f, 0.0f) == 0);                  // orden 0: PWM 0
+    CHECK(p.apply_deadzone(0.0f, 2.0f, 2.0f) == 70);                  // el minimo va en el sentido de la referencia
+    CHECK(p.apply_deadzone(0.0f, -2.0f, -2.0f) == -70);
+    CHECK(p.apply_deadzone(1.0f, 2.0f, 0.0f) == 71);
+    CHECK(p.apply_deadzone(-1.0f, -2.0f, 0.0f) == -71);
+    CHECK(p.apply_deadzone((float)WHEEL_PID_OUT_MAX, 2.0f, 0.0f) == 255);     // todo el rango
+    CHECK(p.apply_deadzone(-(float)WHEEL_PID_OUT_MAX, -2.0f, 0.0f) == -255);
+    CHECK(p.apply_deadzone(1000.0f, 2.0f, 0.0f) == 255);              // nunca mas que el tope
+    CHECK(p.apply_deadzone(-1000.0f, -2.0f, 0.0f) == -255);
     PID o = make_old();
-    CHECK(o.apply_deadzone(160.0f) == 230);                           // el tope viejo: 160 + 70
+    CHECK(o.apply_deadzone(160.0f, 2.0f, 0.0f) == 230);               // el tope viejo: 160 + 70
+}
+
+// Con referencia positiva el PWM nunca es negativo (y al reves), aunque el PID pida frenar
+static void test_signo_sigue_a_la_referencia() {
+    PID p = make_new();
+    CHECK(p.apply_deadzone(-5.0f, 3.0f, 3.2f) == 65);
+    CHECK(p.apply_deadzone(5.0f, -3.0f, -3.2f) == -65);
+    int bad = 0;
+    for (float ref = 0.05f; ref <= 12.0f; ref += 0.25f)
+        for (float u = -400.0f; u <= 400.0f; u += 1.0f)
+            bad += p.apply_deadzone(u, ref, 0.0f) < 0 || p.apply_deadzone(u, -ref, 0.0f) > 0;
+    CHECK(bad == 0);
+}
+
+// El anti-windup satura donde satura el PWM, aunque el limite pedido a la salida sea mayor
+static void test_anti_windup_en_el_tope_de_pwm() {
+    PID p(70, 230, 12.0f, 30.0f, 0.0f, DT, 200.0f);
+    p.setOutputLimit(200.0f);
+    float u = 0.0f;
+    for (int i = 0; i < 500; i++) u = p.compute(3.0f, 0.0f, DT);       // rueda trabada
+    CHECK(u == 160.0f);                                               // 230 - 70
+    CHECK(p.apply_deadzone(u, 3.0f, 0.0f) == 230);
+    CHECK(p.compute(3.0f, 3.0f, DT) <= 160.0f - 36.0f + 1.0f);        // el integral no paso del borde (160 - P)
+    // hacia el otro lado (frenar) no se recorta por el tope
+    PID n(70, 230, 100.0f, 0.0f, 0.0f, DT, 0.0f);
+    n.setOutputLimit(200.0f);
+    CHECK(n.compute(1.0f, 4.0f, DT) == -200.0f);
 }
 
 static void test_referencia_imposible_satura_en_255() {
@@ -153,7 +181,7 @@ static void test_reset_y_orden_cero() {
     p.reset();                                                        // lo que hace idleWheel con orden 0 / e-stop
     float u = p.compute(0.0f, 0.0f, DT);
     CHECK(std::fabs(u) < 1e-6f);                                      // sin integral vieja
-    CHECK(p.apply_deadzone(u) == 0);
+    CHECK(p.apply_deadzone(u, 0.0f, 0.0f) == 0);
 }
 
 // ── Arranque con impulso (WheelKick.h) ───────────────────────────────────────────────────────────────────────────────
@@ -367,6 +395,8 @@ static void test_kick_constantes() {
 int main() {
     test_constantes();
     test_zona_muerta_y_tope();
+    test_signo_sigue_a_la_referencia();
+    test_anti_windup_en_el_tope_de_pwm();
     test_referencia_imposible_satura_en_255();
     test_pasto_llega_a_la_referencia_solo_con_el_tope_nuevo();
     test_anti_windup();

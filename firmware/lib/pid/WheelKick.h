@@ -88,7 +88,7 @@ private:
     uint32_t kicks_ = 0;
 };
 
-// Paso de control de una rueda: PWM a aplicar (con signo). PidT necesita compute(ref, meas, dt), apply_deadzone(u),
+// Paso de control de una rueda: PWM a aplicar (con signo). PidT necesita compute(ref, meas, dt), apply_deadzone(u, ref, meas),
 // reset() y preloadIntegralPwm(pwm) (la clase PID de lib/pid).
 //   - deshabilitado (e-stop, levantado, timeout, bateria) o |ref| < ref_zero: PWM 0, integral 0 y sin impulso. Si habia
 //     un impulso en curso se corta en este mismo paso.
@@ -115,7 +115,7 @@ int wheelStep(PidT& pid, WheelKick& kick, bool enabled, float ref, float meas, f
     float u = pid.compute(ref, meas, dt);
     if (u > out_limit) u = out_limit;
     if (u < -out_limit) u = -out_limit;
-    return pid.apply_deadzone(u);
+    return pid.apply_deadzone(u, ref, meas);
 }
 
 #endif
