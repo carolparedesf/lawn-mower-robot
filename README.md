@@ -73,5 +73,5 @@ FIUNA · Universidad Nacional de Asunción
 
 - **E-stop:** no llega a ROS y no corta la cuchilla al instante.
 - **STOP de la app:** apaga la cuchilla con rampa de bajada (~1 s), no de inmediato.
-- **S1–S5 siguen abiertos** (ver `docs/ANALISIS_SISTEMA.md` en las ramas de trabajo): por ejemplo, el robot arranca solo al relanzar `nav.launch` y la cuchilla puede volver a girar sola tras levantarlo.
+- **S1–S5 siguen abiertos** (ver [`docs/ANALISIS_SISTEMA.md`](docs/ANALISIS_SISTEMA.md)): por ejemplo, el robot arranca solo al relanzar `nav.launch` y la cuchilla puede volver a girar sola tras levantarlo.
 - **`gps_anchor`** acepta fixes de hasta 25 m de error al promediar.
