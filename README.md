@@ -17,26 +17,28 @@ Ing. Mecatrónica · FIUNA · 2025S2
 
 ```
 lawn-mower-robot/
-├── ros2_ws/                  # Workspace ROS2 principal
-│   └── src/
-│       ├── lawnbot_bringup/      # Launch files
-│       ├── lawnbot_hardware/     # Drivers motores, sensores
-│       ├── lawnbot_navigation/   # Líneas paralelas, aleatorio, perimetral
-│       ├── lawnbot_vision/       # Segmentación + campo de potencial
-│       ├── lawnbot_localization/ # GPS, IMU, odometría, mapa
-│       └── lawnbot_msgs/         # Mensajes y servicios custom
-├── firmware/
-│   ├── esp32_motor_control/  # PWM, L298N, encoders
-│   └── esp32_sensors/        # Bumpers, US, buzzer, batería
-├── mobile_app/
-│   └── lawnbot_app/          # Proyecto Flutter
+├── firmware/                     # ESP32 (PlatformIO, micro-ROS)
+│   ├── src/                      # main.cpp, main_tasks.cpp, microros_min.cpp y test_sketches/
+│   ├── lib/                      # battery, bumper, buzzer, diffdrive, display, encoder, motor, pid, shared_state, sonar, task_logic
+│   ├── arduino/test_pid_vuelta/  # prueba del PID de rueda para Arduino IDE
+│   ├── test/host/                # pruebas del PID y de task_logic en el PC, sin ESP32
+│   └── MOW_TASKS.md              # notas de las tareas del firmware
+├── ros2_ws/src/                  # Workspace ROS 2 (Raspberry Pi 4)
+│   ├── lawnbot_bringup/          # robot.launch.py y test.launch.py: lanza todo el robot; RViz y servicio systemd
+│   ├── lawnbot_hardware/         # agente micro-ROS, TF-Mini Plus y motores de corte (cutting_motors)
+│   ├── berryimu_gps/             # BerryIMU y GPS (gpsd); gps_anchor fija el origen del mapa
+│   ├── lawnbot_localization/     # EKF local y global, navsat_transform y path_recorder
+│   ├── lawnbot_nav/              # modos, twist_mux, safety_gate, cerco virtual, seguidor, cuchilla, mapa de cobertura y simulador
+│   ├── lawnbot_vision/           # nodo de visión: /vision/grass_present y /vision/obstacles
+│   └── mow_simplified/           # URDF y mallas del robot (enlace a mow_simplified/ de la raíz)
+├── bridge/                       # bridge.py: MQTT <-> ROS 2 y sus módulos auxiliares, con tests
+├── mobile_app/lawnbot_app/       # app Flutter (MQTT)
 ├── vision/
-│   ├── training/             # Notebooks Colab, configs YOLOv8
-│   ├── models/               # Pesos .pt / .ncnn (ver Drive)
-│   └── dataset_tools/        # Scripts remapeo clases
-├── bridge/                   # bridge.py: MQTT ↔ ROS2 ↔ ESP32
-├── docs/                     # Informes, diagramas, fotos
-└── tests/                    # Pruebas unitarias por módulo
+│   ├── models/                   # pesos NCNN (ncnn_320 y ncnn_640)
+│   └── pi_scripts/               # inferencia y calibración en la Pi (pi_infer, pi_stream, vision_core, potential_field)
+├── mow_simplified/               # modelo del robot: URDF, mallas y configuración
+├── docs/                         # ANALISIS_SISTEMA, MAPA_ARCHIVOS, guías de setup (mapa, navegación, SSH, USB, WiFi) y hardware/
+└── pi_setup/                     # control del ventilador de la Pi (fan_control.py y su servicio systemd)
 ```
 
 ## Setup rápido
