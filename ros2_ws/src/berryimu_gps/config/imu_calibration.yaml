@@ -1,0 +1,24 @@
+berryimu_driver:
+  ros__parameters:
+    gyro_bias_x: 431.37
+    gyro_bias_y: -280.87
+    gyro_bias_z: -901.09
+    accel_offset_x: -0.0870
+    accel_offset_y: 0.0442
+    accel_offset_z: -0.0332
+    accel_scale_x: 1.0
+    accel_scale_y: 1.0
+    accel_scale_z: 1.0
+    mag_offset_x: 0.0547
+    mag_offset_y: 0.3795
+    mag_offset_z: -0.0557
+    publish_rate_hz: 50.0
+    # Calibra el giroscopio al arrancar (robot quieto ~3 s); sobreescribe gyro_bias_*
+    auto_calibrate_gyro: true
+    # Con el robot quieto (odometria de ruedas ~0 durante bias_still_time_s) sigue el bias del
+    # giroscopio con un filtro de constante bias_tau_s: corrige la deriva por temperatura
+    # (~0.5 deg/s en z a los 30 min, medido en pasto el 2026-12-05).
+    bias_tracking: true
+    bias_odom_topic: /odom/unfiltered
+    bias_tau_s: 5.0
+    bias_still_time_s: 1.0

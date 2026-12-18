@@ -1,11 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import '../providers/connection_provider.dart';
 import '../providers/geofence_provider.dart';
 import '../providers/robot_state_provider.dart';
 import '../theme/robo_theme.dart';
+import '../models/geofence.dart';
+import '../widgets/coverage_overlay.dart';
+import '../widgets/geofence_notices.dart';
 import '../widgets/geofence_toolbar.dart';
+import '../widgets/geofence_vertex_actions.dart';
+import '../widgets/robot_marker.dart';
 import '../widgets/robo_top_bar.dart';
 
 const LatLng _defaultCenter = LatLng(-25.2867, -57.6470);
@@ -22,15 +29,51 @@ class GeofenceScreen extends StatefulWidget {
 }
 
 class _GeofenceScreenState extends State<GeofenceScreen> {
+  final MapController _mapController = MapController();
+  bool _centeredOnRobot = false;
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    // Re-evaluates whether the last robot position is still fresh (< 3 s).
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final geofence = context.watch<GeofenceProvider>();
     final robotState = context.watch<RobotStateProvider>();
     final robotPos = robotState.currentPosition;
+    final isConnected = context.watch<ConnectionProvider>().isConnected;
     final center = robotPos != null
         ? LatLng(robotPos.lat, robotPos.lng)
         : _defaultCenter;
     final geofenceBreach = robotState.currentStatus.hasGeofenceBreach;
+    // Invalid shapes (not just "too few points") are drawn with the error color.
+    final problem = geofence.problem;
+    final badShape = problem == GeofenceProblem.selfIntersecting ||
+        problem == GeofenceProblem.notConvex;
+
+    // La posición del robot suele llegar después del primer build (viene
+    // por GPS/MQTT) — initialCenter del mapa ya quedó fijo en ese momento,
+    // así que la primera vez que tenemos una posición real hay que mover
+    // la cámara a mano, una sola vez (no interrumpe el paneo del usuario
+    // mientras marca los puntos del cerco después de eso).
+    if (robotPos != null && !_centeredOnRobot) {
+      _centeredOnRobot = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _mapController.move(center, 18);
+      });
+    }
 
     return Column(
       children: [
@@ -45,13 +88,13 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 18,
-                  color: RoboColors.darkGreen,
+                  color: RoboColors.text,
                 ),
               ),
               SizedBox(height: 2),
               Text(
                 'Marcá el área donde puede cortar el robot',
-                style: TextStyle(fontSize: 13, color: RoboColors.textSecondary),
+                style: TextStyle(fontSize: 13, color: RoboColors.textMuted),
               ),
             ],
           ),
@@ -64,6 +107,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
               child: Stack(
                 children: [
                   FlutterMap(
+                    mapController: _mapController,
                     options: MapOptions(
                       initialCenter: center,
                       initialZoom: 18,
@@ -76,17 +120,34 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                         userAgentPackageName:
                             'com.example.lawnbot_app',
                       ),
+                      const CoverageOverlayLayer(),
                       if (geofence.points.length >= 2)
                         PolygonLayer(
                           polygons: [
                             Polygon(
                               points: geofence.points,
-                              color: RoboColors.primaryGreen
-                                  .withValues(alpha: 0.35),
-                              borderColor: geofenceBreach
+                              isFilled: true,
+                              color: RoboColors.primary
+                                  .withValues(alpha: 0.2),
+                              borderColor: (geofenceBreach || badShape)
                                   ? RoboColors.error
-                                  : RoboColors.darkGreen,
+                                  : RoboColors.primary,
                               borderStrokeWidth: geofenceBreach ? 3 : 3,
+                            ),
+                          ],
+                        ),
+                      if (robotPos != null)
+                        MarkerLayer(
+                          key: const Key('robot_marker_layer'),
+                          markers: [
+                            Marker(
+                              point: LatLng(robotPos.lat, robotPos.lng),
+                              width: 36,
+                              height: 36,
+                              child: RobotMarker(
+                                isConnected: isConnected,
+                                headingDegrees: robotPos.heading,
+                              ),
                             ),
                           ],
                         ),
@@ -99,7 +160,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                               height: 26,
                               child: Container(
                                 decoration: const BoxDecoration(
-                                  color: RoboColors.amberAccent,
+                                  color: RoboColors.primary,
                                   shape: BoxShape.circle,
                                   border:
                                       Border.fromBorderSide(BorderSide(
@@ -111,7 +172,7 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                                   child: Text(
                                     '${i + 1}',
                                     style: const TextStyle(
-                                      color: RoboColors.darkGreen,
+                                      color: Colors.white,
                                       fontWeight: FontWeight.w700,
                                       fontSize: 10,
                                     ),
@@ -126,28 +187,76 @@ class _GeofenceScreenState extends State<GeofenceScreen> {
                   Positioned(
                     top: 10,
                     left: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.92),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Text(
-                        'Tocá el mapa para agregar puntos',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: RoboColors.darkGreen,
+                    right: 10,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Text(
+                            'Tocá el mapa para agregar puntos',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: RoboColors.text,
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 6),
+                        const GeofenceSizeLabel(),
+                        const SizedBox(height: 6),
+                        const GeofenceProblemBanner(),
+                        const SizedBox(height: 6),
+                        const GeofenceRobotStatus(),
+                        const SizedBox(height: 6),
+                        const CoverageControls(),
+                      ],
                     ),
                   ),
-                  const Positioned(
+                  Positioned(
                     bottom: 12,
                     left: 0,
                     right: 0,
-                    child: Center(child: GeofenceToolbar()),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GeofenceVertexActions(
+                          onAddAtRobot: (robotPos != null &&
+                                  robotPos.isFresh(DateTime.now()))
+                              ? () => geofence
+                                  .addPoint(LatLng(robotPos.lat, robotPos.lng))
+                              : null,
+                        ),
+                        const SizedBox(height: 8),
+                        const GeofenceToolbar(),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    right: 12,
+                    bottom: 120,
+                    child: FloatingActionButton.small(
+                      key: const Key('center_on_robot'),
+                      heroTag: 'center_on_robot',
+                      tooltip: 'Centrar en el robot',
+                      backgroundColor: Colors.white,
+                      foregroundColor: RoboColors.text,
+                      onPressed: robotPos == null
+                          ? () => ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'Todavía no hay posición del robot'),
+                                  duration: Duration(seconds: 2),
+                                ),
+                              )
+                          : () => _mapController.move(center, 19),
+                      child: const Icon(Icons.my_location),
+                    ),
                   ),
                 ],
               ),

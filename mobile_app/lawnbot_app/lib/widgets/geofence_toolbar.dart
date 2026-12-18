@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/geofence_provider.dart';
+import 'geofence_notices.dart';
 import '../theme/robo_theme.dart';
 
 class GeofenceToolbar extends StatelessWidget {
@@ -31,7 +32,7 @@ class GeofenceToolbar extends StatelessWidget {
             style: const TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: RoboColors.darkGreen,
+              color: RoboColors.text,
             ),
           ),
           const SizedBox(width: 6),
@@ -39,7 +40,7 @@ class GeofenceToolbar extends StatelessWidget {
             icon: Icons.undo,
             tooltip: 'Deshacer',
             background: RoboColors.border,
-            iconColor: RoboColors.textTertiary,
+            iconColor: RoboColors.textSecondary,
             onTap: geofence.points.isEmpty ? null : geofence.undo,
           ),
           _ToolbarButton(
@@ -53,16 +54,17 @@ class GeofenceToolbar extends StatelessWidget {
             icon: Icons.send,
             tooltip: 'Enviar geofence',
             background:
-                geofence.canSend ? RoboColors.darkGreen : RoboColors.disabled,
+                geofence.canSend ? RoboColors.primary : RoboColors.disabled,
             iconColor: Colors.white,
             onTap: geofence.canSend
                 ? () {
+                    final problem = geofence.problem;
                     final ok = geofence.sendGeofence();
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(ok
                             ? 'Geofence enviado al robot'
-                            : 'Mínimo 3 puntos requeridos'),
+                            : geofenceProblemMessage(problem!)),
                         duration: const Duration(seconds: 2),
                       ),
                     );

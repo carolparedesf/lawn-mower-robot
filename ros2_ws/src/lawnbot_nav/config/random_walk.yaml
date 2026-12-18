@@ -1,0 +1,39 @@
+random_walk:
+  ros__parameters:
+    rate_hz: 20.0
+    seed: -1                       # -1: al azar; un entero fija la secuencia (pruebas reproducibles)
+    sensor_timeout: 1.0            # s sin datos de un sensor requerido = no se mueve
+    sonar_left_enabled: true
+    sonar_center_enabled: true
+    sonar_right_enabled: true
+
+    linear: 0.5                    # m/s (crucero: menos no rompe la inercia en el pasto)
+    backup_speed: 0.15             # m/s
+    backup_distance: 0.35          # m
+    turn_speed: 0.6                # rad/s
+    turn_min_deg: 60.0             # giro al azar entre estos angulos tras un obstaculo o bumper
+    turn_max_deg: 180.0
+    # Tras el borde del cerco el giro apunta al CENTROIDE del cerco (necesita /geofence/polygon y la pose en
+    # frame_id) con esta variacion al azar; sin ellos gira entre edge_turn_min_deg y edge_turn_max_deg
+    edge_turn_spread_deg: 30.0
+    edge_turn_min_deg: 120.0
+    edge_turn_max_deg: 180.0
+    edge_margin: 0.5               # m: por debajo y avanzando hacia el borde: retroceso y giro al centroide antes de cruzarlo (si ya mira al interior no dispara)
+    edge_backup_stop_distance: 0.15  # m: el retroceso se corta si el borde esta a menos de esto y se sigue acercando
+    # Fuera del cerco (distancia negativa): gira en el lugar hacia el centroide y avanza despacio hasta entrar. A mas de
+    # max_outside_recovery del borde, sin centroide o pasado recover_timeout_s se queda quieto y avisa outside_fence
+    max_outside_recovery: 1.0
+    recover_speed: 0.1
+    recover_turn_tolerance_deg: 20.0
+    recover_clear_time_s: 1.5
+    recover_timeout_s: 60.0
+    edge_trend_window_s: 1.0
+    edge_trend_eps: 0.1
+    frame_id: map
+    base_frame: base_footprint
+    pose_timeout: 0.5
+    obstacle_distance: 0.70        # m (sonar minimo) que dispara el retroceso
+    edge_distance: 1.5             # m al borde del cerco que dispara el retroceso (mayor que el error del GPS)
+    require_geofence: true         # sin /geofence/status OK y distancia vigente no se mueve (alerta geofence_not_ready)
+    stuck_triggers: 6              # tantos disparos en stuck_window_s = atrapado (alerta random_blocked)
+    stuck_window_s: 30.0

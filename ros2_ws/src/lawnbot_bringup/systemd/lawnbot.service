@@ -1,0 +1,21 @@
+# Arranca el robot completo al encender la Pi.
+# Instalar (ajustar User y las rutas si el workspace esta en otro lado):
+#   sudo cp ~/mow_v2/ros2_ws/src/lawnbot_bringup/systemd/lawnbot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now lawnbot
+# Ver la salida:  journalctl -u lawnbot -f
+[Unit]
+Description=Cortacesped: ros2 launch lawnbot_bringup robot.launch.py
+After=network-online.target pigpiod.service fan-control.service
+Wants=network-online.target pigpiod.service
+
+[Service]
+User=mow
+Environment=ROS_DOMAIN_ID=42
+ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && source /home/mow/mow_v2/ros2_ws/install/setup.bash && exec ros2 launch lawnbot_bringup robot.launch.py'
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,40 @@
+# EKF global en gps_mode:=anchor: publica map -> odom pero SIN GPS ni yaw absoluto del magnetometro.
+# Integra lo mismo que ekf_local (vx de las ruedas + vyaw del IMU), asi map -> odom queda fijo y el mapa no
+# salta. La ubicacion del mapa (origen y orientacion) la fija una sola vez gps_anchor con el servicio datum
+# de navsat_transform, a partir del promedio del GPS con el robot quieto.
+ekf_global:
+  ros__parameters:
+    frequency: 10.0
+    sensor_timeout: 0.2
+    two_d_mode: true
+    publish_tf: true
+    publish_acceleration: false
+    print_diagnostics: false
+
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: map
+
+    # Odometria de ruedas: SOLO vx (el giro lo aporta el IMU, no el ancho de via)
+    odom0: /odom/unfiltered
+    odom0_config: [false, false, false,
+                   false, false, false,
+                   true,  false, false,
+                   false, false, false,
+                   false, false, false]
+    odom0_differential: false
+    odom0_relative: false
+    odom0_queue_size: 10
+
+    # IMU: SOLO velocidad angular z (el yaw absoluto del magnetometro haria girar el mapa con su ruido)
+    imu0: /imu/data
+    imu0_config: [false, false, false,
+                  false, false, false,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    imu0_differential: false
+    imu0_relative: false
+    imu0_queue_size: 10
+    imu0_remove_gravitational_acceleration: false
