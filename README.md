@@ -54,7 +54,7 @@ colcon build
 source install/setup.bash
 
 # Lanzar robot completo
-ros2 launch lawnbot_bringup lawnbot.launch.py
+ros2 launch lawnbot_bringup robot.launch.py
 
 # Bridge app ↔ robot
 python3 bridge/bridge.py
