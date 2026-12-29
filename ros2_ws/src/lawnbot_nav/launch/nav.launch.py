@@ -24,6 +24,7 @@ def generate_launch_description():
         'conversion_mode': ParameterValue(LaunchConfiguration('geofence_conversion_mode'), value_type=str),
         'datum_lat': ParameterValue(LaunchConfiguration('datum_lat'), value_type=float),
         'datum_lng': ParameterValue(LaunchConfiguration('datum_lng'), value_type=float),
+        'persist_path': ParameterValue(LaunchConfiguration('geofence_persist_path'), value_type=str),
     }
 
     # Cadena: bridge -> /cmd_vel_manual, algoritmos -> /cmd_vel_<algoritmo>
@@ -44,6 +45,8 @@ def generate_launch_description():
         DeclareLaunchArgument('geofence_conversion_mode', default_value='navsat'),
         DeclareLaunchArgument('datum_lat', default_value='0.0'),
         DeclareLaunchArgument('datum_lng', default_value='0.0'),
+        # Donde geofence_node guarda el cerco (lat/lon). La simulacion (sim_demo.launch.py) pasa '' para no pisar el cerco real.
+        DeclareLaunchArgument('geofence_persist_path', default_value='~/.ros/lawnbot_geofence.json'),
         # Camara sin calibrar: vision_stub publica obstaculos vacios y grass_present=false (la cuchilla no enciende)
         DeclareLaunchArgument('use_vision_stub', default_value='false'),
         # PELIGRO: con true el stub afirma que hay pasto sin ninguna deteccion. Solo para pruebas de banco con los
@@ -85,6 +88,9 @@ def generate_launch_description():
 
         Node(package='lawnbot_nav', executable='potential_field', name='potential_field',
              output='screen', parameters=[cfg('potential_field.yaml'), cfg('robot_geometry.yaml'), sonar_prefix, use_sim_time]),
+
+        Node(package='lawnbot_nav', executable='obstacle_bypass', name='obstacle_bypass',
+             output='screen', parameters=[cfg('obstacle_bypass.yaml'), sonar_prefix, use_sim_time]),
 
         Node(package='lawnbot_nav', executable='robot_events', name='robot_events',
              output='screen', parameters=[cfg('robot_events.yaml'), use_sim_time]),

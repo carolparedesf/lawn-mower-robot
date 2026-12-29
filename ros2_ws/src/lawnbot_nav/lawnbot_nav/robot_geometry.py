@@ -18,6 +18,16 @@ CORNER_SONAR_ANGLE_DEG = 30.0
 # Montaje (x, y) de los sonares respecto de base_footprint: uno al centro del frente y uno en cada esquina delantera
 SONAR_MOUNTS = {'left': (0.194, 0.136), 'center': (0.198, 0.0), 'right': (0.193, -0.1435)}
 
+# Lidar de un haz (TF-Mini Plus, /tfmini/range): Lidar_Link del URDF, en el costado derecho mirando a la derecha (yaw -90).
+# Queda 1,6 cm adentro del lateral del bloque delantero (y = -0.2127): la distancia lidar -> pared es la separacion
+# lateral del cuerpo + LIDAR_INSET.
+LIDAR_MOUNT = (0.10813, -0.19668)
+LIDAR_YAW_DEG = -90.0
+LIDAR_MIN_RANGE = 0.10
+LIDAR_MAX_RANGE = 12.0
+LIDAR_FOV = 0.04                # rad (~2,3 grados)
+LIDAR_INSET = 0.2127 - 0.19668
+
 # Huella del chasis (plano CAD)
 BODY_FRONT_X = 0.2137           # cara frontal, en el marco de base_footprint
 BODY_LENGTH = 0.436             # largo total

@@ -37,7 +37,7 @@ lawn-mower-robot/
 │   ├── models/                   # pesos NCNN (ncnn_320 y ncnn_640)
 │   └── pi_scripts/               # inferencia y calibración en la Pi (pi_infer, pi_stream, vision_core, potential_field)
 ├── mow_simplified/               # modelo del robot: URDF, mallas y configuración
-├── docs/                         # ANALISIS_SISTEMA, MAPA_ARCHIVOS, guías de setup (mapa, navegación, SSH, USB, WiFi) y hardware/
+├── docs/                         # guia_pruebas (probar el robot paso a paso), simulacion_modos, ANALISIS_SISTEMA, MAPA_ARCHIVOS, guías de setup (mapa, navegación, SSH, USB, WiFi) y hardware/
 └── pi_setup/                     # control del ventilador de la Pi (fan_control.py y su servicio systemd)
 ```
 
@@ -68,6 +68,8 @@ Modelo: YOLOv8n-seg exportado a NCNN — Mask mAP50 = 0.486 (V1)
 ## Autores
 
 - Carol Paredes — [@carolparedesf](https://github.com/carolparedesf)
+- Lourdes Lopez — [@ilululf](https://github.com/ilululf)
+- Francisco González — [@gonzalezf333](https://github.com/gonzalezf333)
 
 FIUNA · Universidad Nacional de Asunción
 

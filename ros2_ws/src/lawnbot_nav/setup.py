@@ -37,6 +37,8 @@ setup(
             'potential_field = lawnbot_nav.potential_field:main',
             'sonar_filter = lawnbot_nav.sonar_filter:main',
             'imu_watchdog = lawnbot_nav.imu_watchdog:main',
+            'sim_app = lawnbot_nav.sim_app:main',
+            'obstacle_bypass = lawnbot_nav.obstacle_bypass:main',
         ],
     },
 )

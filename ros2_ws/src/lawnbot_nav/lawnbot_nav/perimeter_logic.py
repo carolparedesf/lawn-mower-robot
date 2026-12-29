@@ -17,6 +17,12 @@ entre las posiciones de dos contactos consecutivos, `PerimeterInputs.pose`); sin
 v*dt (que cree que avanza un robot trabado), y `progress_source` dice cual se uso. Esquina exterior / contacto
 perdido: busqueda acotada y, si falla, FAILED con alerta.
 
+Lidar del costado (`use_lidar`, solo con la pared a la derecha, donde esta montado el TF-Mini): mide la separacion
+lateral de forma directa (el haz sale perpendicular al costado) y un control PD la mantiene en `lidar_target_distance`,
+sin golpear la pared. Tiene prioridad sobre el sonar lateral; sin lectura (nada al alcance, el nodo real no publica) se
+trata como pared perdida: sigue derecho `lidar_forward_offset + outer_corner_extra` y rodea la esquina exterior en arco.
+Los bumpers y el sonar central siguen como respaldo.
+
 Busqueda inicial del borde (al activarse, sin pared a la vista): avanza RECTO a `search_speed` hasta el primer contacto
 o la deteccion del sonar central (el sonar lateral, si esta habilitado, tambien). Si se acerca al borde del cerco
 virtual mirando hacia afuera (`search_edge_margin`), gira en el lugar hacia el interior (como random_walk) y sigue
@@ -94,6 +100,15 @@ class PerimeterParams:
     sonar_forward_offset: float = 0.19   # m, el sonar esta adelante del centro de giro
     outer_corner_extra: float = 0.10     # m de avance extra antes de rodear una esquina exterior
 
+    # ── Lidar de un haz del costado derecho (TF-Mini, /tfmini/range): seguimiento a distancia fija ──
+    use_lidar: bool = False
+    lidar_target_distance: float = 0.25  # m entre el costado del robot y la pared
+    lidar_inset: float = 0.016           # m: el lidar esta adentro del costado (robot_geometry.LIDAR_INSET)
+    lidar_kp: float = 2.0                # rad/s por metro de error
+    lidar_kd: float = 1.5                # rad/s por m/s de cambio de la distancia (amortigua el zigzag)
+    lidar_max_follow: float = 0.9        # m de separacion: mas lejos = sin pared
+    lidar_forward_offset: float = 0.108  # m, el lidar esta adelante del centro de giro
+
     # ── Busqueda inicial del borde: recto hasta el primer contacto / sonar ──
     search_speed: float = 0.15           # m/s
     search_timeout_s: float = 120.0      # tiempo total de la busqueda inicial antes de rendirse (perimeter_lost)
@@ -115,6 +130,8 @@ class PerimeterParams:
 class PerimeterInputs:
     sensors_ok: bool
     side_range: Optional[float] = None       # sonar del lado de la pared (None sin dato)
+    lidar_range: Optional[float] = None      # lidar del costado (None sin lectura reciente)
+    lidar_stamp: Optional[float] = None      # hora de esa lectura (para la derivada)
     center_range: Optional[float] = None
     side_bumper: bool = False
     front_bumper: bool = False
@@ -137,6 +154,15 @@ class PerimeterCore:
         """El sonar lateral solo se usa si se pidio y su angulo de montaje es valido."""
         return self.p.use_side_sonar and self.p.side_sonar_angle_deg >= MIN_SONAR_ANGLE_DEG
 
+    @property
+    def lidar_enabled(self) -> bool:
+        """El lidar esta montado a la derecha: solo sirve con la pared de ese lado."""
+        return self.p.use_lidar and self.p.side == 'right'
+
+    @property
+    def lateral_enabled(self) -> bool:
+        return self.sonar_enabled or self.lidar_enabled
+
     def reset(self, now: float) -> None:
         self.state = SEARCH_FORWARD
         self.alert: Optional[str] = None
@@ -154,6 +180,9 @@ class PerimeterCore:
         self.contact_kind = 'side'
         self.unstick_count = 0
         self.lateral: Optional[float] = None
+        self.lateral_source = 'sonar'        # 'lidar' | 'sonar': de donde salio la ultima distancia lateral
+        self.lateral_rate = 0.0              # m/s, derivada de la distancia del lidar
+        self._lidar_prev: Optional[Tuple[float, float]] = None   # (stamp, distancia)
         self.corner_since = now
         self.travel = 0.0                    # m netos avanzados (ordenado, con signo) desde el ultimo contacto
         self.corner_backs = 0                # retrocesos hechos en la esquina actual
@@ -301,7 +330,7 @@ class PerimeterCore:
         # FOLLOW
         if self.state == FOLLOW and self.unstick_count and now - self.state_since > 20.0:
             self.unstick_count = 0                        # 20 s en FOLLOW sin trabarse: se renuevan los intentos
-        if self.sonar_enabled:
+        if self.lateral_enabled:
             if wall:
                 self.lost_since = None
             else:
@@ -310,8 +339,12 @@ class PerimeterCore:
                 if now - self.lost_since >= self._lost_limit():
                     return self._start_search(now)
             if self.lateral is not None and wall:
-                error = self.lateral - p.target_distance
-                w = max(-p.max_angular, min(p.max_angular, self.sign * p.kp * error))
+                if self.lateral_source == 'lidar':
+                    error = self.lateral - p.lidar_target_distance
+                    w = self.sign * (p.lidar_kp * error + p.lidar_kd * self.lateral_rate)
+                else:
+                    w = self.sign * p.kp * (self.lateral - p.target_distance)
+                w = max(-p.max_angular, min(p.max_angular, w))
                 v = p.linear * max(0.4, 1.0 - 0.6 * abs(w) / p.max_angular)
                 return v, w
             return p.linear, 0.0                      # esquina exterior: sigue derecho hasta rodearla
@@ -353,11 +386,29 @@ class PerimeterCore:
         llegar a la esquina, y esta adelantado respecto del centro de giro.
         """
         p = self.p
+        if self.lateral_source == 'lidar':                     # haz perpendicular: ve el final de la pared al pasarlo
+            return max(p.lost_timeout_s, (p.lidar_forward_offset + p.outer_corner_extra) / p.linear)
         ahead = self.last_lateral / math.tan(math.radians(p.side_sonar_angle_deg)) \
             + p.sonar_forward_offset + p.outer_corner_extra
         return max(p.lost_timeout_s, ahead / p.linear)
 
     def _lateral(self, inp: PerimeterInputs) -> Optional[float]:
+        p = self.p
+        if self.lidar_enabled and inp.lidar_range is not None:
+            gap = inp.lidar_range - p.lidar_inset
+            if gap < p.lidar_max_follow:
+                if inp.lidar_stamp is not None and self._lidar_prev is not None and inp.lidar_stamp > self._lidar_prev[0]:
+                    raw = (gap - self._lidar_prev[1]) / (inp.lidar_stamp - self._lidar_prev[0])
+                    self.lateral_rate = 0.5 * self.lateral_rate + 0.5 * max(-0.5, min(0.5, raw))
+                if inp.lidar_stamp is not None and (self._lidar_prev is None or inp.lidar_stamp > self._lidar_prev[0]):
+                    self._lidar_prev = (inp.lidar_stamp, gap)
+                self.lateral_source = 'lidar'
+                return gap
+        self._lidar_prev = None
+        self.lateral_rate = 0.0
+        if self.lidar_enabled and not self.sonar_enabled:
+            return None
+        self.lateral_source = 'sonar'
         if not self.sonar_enabled or inp.side_range is None:
             return None
         if inp.side_range >= self.p.max_range * 0.98:

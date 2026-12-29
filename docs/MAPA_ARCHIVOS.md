@@ -196,7 +196,11 @@ Cadena de las órdenes de movimiento: algoritmos y app → `twist_mux` (elige po
 - `coverage_parallel.py` / `coverage_logic.py`: modo paralelo: arma una ruta en líneas paralelas dentro del cerco.
 - `waypoint_follower.py` / `pure_pursuit.py` / `auto_start.py`: sigue esa ruta punto a punto.
 - `random_walk.py` / `random_walk_logic.py`: modo aleatorio: avanza, y al encontrar algo retrocede y gira.
-- `perimeter.py` / `perimeter_logic.py`: modo perimetral: sigue el borde tocándolo con el bumper lateral.
+- `perimeter.py` / `perimeter_logic.py`: modo perimetral: sigue el borde a distancia fija con el lidar del costado
+  (`use_lidar`), o tocándolo con el bumper lateral.
+- `obstacle_bypass.py` / `bypass_logic.py`: rodeo de obstáculos sobre la ruta de `auto_parallel` con el lidar (bug2);
+  apagado por defecto (`/bypass/enable`).
+- `sim_app.py` / `sim_scenarios.py`: la app simulada y los escenarios de `sim_demo.launch.py` y `tools/sim_modes.py`.
 - `potential_field.py` / `potential_field_logic.py`: esquiva obstáculos (sonares y, opcional, cámara). Arranca
   apagado.
 - `active_resources.py`: hace que los algoritmos no gasten CPU cuando no están activos.
@@ -227,6 +231,7 @@ etc.). Además:
 
 **Herramientas (`tools/`)**
 - `fake_ros.py` + `node_scenarios.py`: prueban los nodos completos sin ROS instalado (escenarios).
+- `sim_modes.py`: simula cada modo de navegación con los nodos reales (sin ROS) y graba un video estilo RViz; `grabar_rviz.sh` graba el RViz real de `launch/sim_demo.launch.py` (ver `docs/simulacion_modos.md`).
 - `datum_from_fence.py`: calcula el punto de origen para que el cerco de la app caiga en el mundo simulado.
 
 **Tests**: `test/` tiene un test por archivo de lógica y por launch.

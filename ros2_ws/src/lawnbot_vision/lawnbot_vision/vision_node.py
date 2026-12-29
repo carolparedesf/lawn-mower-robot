@@ -62,7 +62,7 @@ class VisionNode(Node):
         super().__init__('vision_node', **kwargs)        # kwargs: parameter_overrides en los tests
         d = self.declare_parameter
         d('model', '')                        # carpeta del export NCNN (model.ncnn.param/.bin y metadata.yaml)
-        d('source', '0')                      # indice de camara, /dev/videoN o ruta de un video
+        d('source', '/dev/camera')            # nombre fijo (udev); tambien indice, /dev/videoN o ruta de un video
         d('imgsz', 320)                       # debe coincidir con el export del modelo (se verifica)
         d('conf', 0.4)
         d('iou', 0.7)                         # NMS

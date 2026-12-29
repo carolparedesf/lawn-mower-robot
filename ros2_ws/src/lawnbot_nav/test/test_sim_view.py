@@ -88,9 +88,9 @@ class SimRoomRvizTests(unittest.TestCase):
             by_class.setdefault(d['Class'].split('/')[-1], []).append(d)
         self.assertIn('TF', by_class)
         topics = {d['Topic']['Value'] for d in cfg['Displays'] if 'Topic' in d}
-        self.assertEqual(topics, {'/sim/markers', '/sim/path', '/geofence/polygon', '/coverage/markers'})
+        self.assertEqual(topics, {'/sim/markers', '/sim/path', '/geofence/polygon', '/coverage/markers', '/follower/path'})
         for d in cfg['Displays']:
-            if 'Topic' in d:                                       # los cuatro topics son latched (transient_local)
+            if 'Topic' in d:                                       # los cinco topics son latched (transient_local)
                 self.assertEqual(d['Topic']['Durability Policy'], 'Transient Local', d['Name'])
 
     def test_sim_room_enciende_los_marcadores_y_el_launch_real_no(self):
@@ -106,6 +106,18 @@ class SimRoomRvizTests(unittest.TestCase):
         launch = open(os.path.join(self.CFG, '..', 'launch', 'nav.launch.py')).read()
         self.assertNotIn('fake_robot', launch)
         self.assertNotIn('sim/markers', launch)
+
+    def test_arbol_tf_como_el_robot_real(self):
+        # map -> odom fijo en sim_world.launch.py y odom -> base_footprint en fake_robot: waypoint_follower (config:=map),
+        # perimeter y potential_field buscan odom -> base_footprint; sin odom auto_parallel no arrancaba
+        import yaml
+        for world in ('room', 'field'):
+            cfg = yaml.safe_load(open(os.path.join(self.CFG, f'sim_{world}.yaml')))['fake_robot']['ros__parameters']
+            self.assertEqual(cfg['frame_id'], 'odom', world)
+            self.assertEqual(cfg.get('child_frame', 'base_footprint'), 'base_footprint', world)
+        launch = open(os.path.join(self.CFG, '..', 'launch', 'sim_world.launch.py')).read()
+        self.assertIn("executable='static_transform_publisher'", launch)
+        self.assertIn("arguments=['--frame-id', 'map', '--child-frame-id', 'odom']", launch)
 
 
 if __name__ == '__main__':

@@ -53,6 +53,20 @@ perimeter:
     sonar_forward_offset: 0.19
     outer_corner_extra: 0.10
 
+    # ── Lidar del costado derecho (TF-Mini Plus, /tfmini/range): sigue la pared a distancia fija sin golpearla ──
+    # Solo con side: right (ahi esta montado). Tiene prioridad sobre el sonar lateral; bumpers y sonar central quedan
+    # de respaldo. false = el modo base por bumper de antes.
+    # APAGADO por defecto hasta probarlo en el robot real (pruebas perimetrales). La simulacion sin ROS lo enciende.
+    use_lidar: false
+    lidar_topic: tfmini/range
+    lidar_timeout: 0.5             # s sin lectura = sin pared a la vista (el nodo no publica lecturas de senal debil)
+    lidar_target_distance: 0.25    # m entre el costado del robot y la pared
+    lidar_inset: 0.016             # m: el lidar esta 1,6 cm adentro del costado (URDF Lidar_Link)
+    lidar_kp: 2.0
+    lidar_kd: 1.5
+    lidar_max_follow: 0.9          # m: mas lejos = pared perdida
+    lidar_forward_offset: 0.108    # m adelante del centro de giro
+
     # ── Busqueda inicial del borde: recto hasta el primer contacto o deteccion del sonar ──
     search_speed: 0.15             # m/s
     search_timeout_s: 120.0        # tiempo total antes de rendirse (perimeter_lost)

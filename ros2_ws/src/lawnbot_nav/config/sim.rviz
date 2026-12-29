@@ -1,7 +1,7 @@
 # RViz2 para la simulacion (fake_robot + nav.launch.py). Abrir con:
 #   rviz2 -d $(ros2 pkg prefix lawnbot_nav)/share/lawnbot_nav/config/sim.rviz
 # o, desde el repo:  rviz2 -d ros2_ws/src/lawnbot_nav/config/sim.rviz
-# Fixed Frame: map (fake_robot publica map -> base_footprint con sim_room.yaml).
+# Fixed Frame: map (sim_world.launch.py publica map -> odom fijo y fake_robot odom -> base_footprint).
 Panels:
   - Class: rviz_common/Displays
     Name: Displays
@@ -61,6 +61,20 @@ Visualization Manager:
       Namespaces: {}
       Topic:
         Value: /coverage/markers
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+    - Class: rviz_default_plugins/Path
+      Name: Ruta del seguidor (/follower/path)
+      Enabled: true
+      Color: 80; 200; 240
+      Line Style: Lines
+      Line Width: 0.02
+      Alpha: 0.6
+      Pose Style: None
+      Topic:
+        Value: /follower/path
         Depth: 1
         Durability Policy: Transient Local
         Reliability Policy: Reliable

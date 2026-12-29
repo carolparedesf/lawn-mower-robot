@@ -27,7 +27,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from lawnbot_nav.sim_robot import SimRobot
 from lawnbot_nav.sim_view import Trail, bumper_polylines, footprint
 from lawnbot_nav.robot_geometry import (BODY_FRONT_DEPTH, BODY_FRONT_WIDTH, BODY_LENGTH, BODY_REAR_WIDTH,
-                                        CORNER_SONAR_ANGLE_DEG, sonar_yaws)
+                                        CORNER_SONAR_ANGLE_DEG, LIDAR_FOV, LIDAR_MAX_RANGE, LIDAR_MIN_RANGE,
+                                        sonar_yaws)
 from lawnbot_nav.sim_world import (Footprint, BUMPER_MOUNTS, SONAR_MAX_RANGE, SONAR_MIN_RANGE, SONAR_FOV,
                                    SimWorld)
 
@@ -69,6 +70,8 @@ class FakeRobot(Node):
         d('path_min_step', 0.02)             # [m] distancia minima entre poses del rastro
         d('path_min_yaw', 0.087)             # [rad] o giro minimo
         d('sensor_rate_hz', 5.0)             # como el firmware
+        d('lidar_rate_hz', 10.0)             # /tfmini/range simulado (con publish_sensors), como tfmini_node; 0 = no publica
+        d('lidar_frame', 'Lidar_Link')
         d('imu_rate_hz', 20.0)               # /imu/data simulado (con publish_sensors) para que imu_watchdog no corte los modos automaticos; 0 = no publica
         # Angulo de los sonares de las esquinas: parametro compartido (config/robot_geometry.yaml), igual que el URDF,
         # potential_field, coverage_map y perimeter
@@ -121,6 +124,10 @@ class FakeRobot(Node):
             self.sonar_pubs = {s: self.create_publisher(Range, f'sonar/{s}', 10) for s in SONAR_FRAMES}
             self.bumper_pubs = {n: self.create_publisher(Bool, n, 10) for n in BUMPER_MOUNTS}
             self.create_timer(1.0 / gp('sensor_rate_hz').value, self.publish_sensors)
+            if gp('lidar_rate_hz').value > 0.0:
+                self.lidar_frame = gp('lidar_frame').value
+                self.lidar_pub = self.create_publisher(Range, 'tfmini/range', 10)
+                self.create_timer(1.0 / gp('lidar_rate_hz').value, self.publish_lidar)
             if gp('imu_rate_hz').value > 0.0:
                 self.imu_pub = self.create_publisher(Imu, 'imu/data', 10)
                 self.create_timer(1.0 / gp('imu_rate_hz').value, self.publish_imu)
@@ -236,6 +243,23 @@ class FakeRobot(Node):
         msg.orientation.w = math.cos(self.robot.yaw / 2.0)
         msg.angular_velocity.z = float(getattr(self.robot, 'w', 0.0))
         self.imu_pub.publish(msg)
+
+    def publish_lidar(self):
+        """TF-Mini del costado derecho: sin retorno no publica nada, igual que tfmini_node con senal debil."""
+        if self.world is None:
+            return
+        value = self.world.lidar_range((self.robot.x, self.robot.y, self.robot.yaw))
+        if value is None:
+            return
+        msg = Range()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self.lidar_frame
+        msg.radiation_type = Range.INFRARED
+        msg.field_of_view = LIDAR_FOV
+        msg.min_range = LIDAR_MIN_RANGE
+        msg.max_range = LIDAR_MAX_RANGE
+        msg.range = float(value)
+        self.lidar_pub.publish(msg)
 
     def publish_sensors(self):
         if self.world is None:

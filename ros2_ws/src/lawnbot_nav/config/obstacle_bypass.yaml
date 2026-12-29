@@ -1,0 +1,50 @@
+# Rodeo de obstaculos sobre la ruta con el lidar del costado derecho (TF-Mini Plus, /tfmini/range). Ver bypass_logic.py.
+# En auto_parallel, si los sonares delanteros ven un obstaculo sobre la ruta: gira a la izquierda hasta tenerlo a la derecha,
+# lo bordea a target_distance con el lidar y vuelve a la ruta del otro lado. Salida: /cmd_vel_bypass (twist_mux, prioridad 65).
+# APAGADO por defecto hasta probarlo en el robot: enabled true o `ros2 topic pub --once /bypass/enable std_msgs/msg/Bool "{data: true}"`.
+# Con bypass encendido conviene potential_field apagado (los dos esquivan; bypass tiene mas prioridad mientras rodea).
+obstacle_bypass:
+  ros__parameters:
+    enabled: false
+    rate_hz: 20.0
+    modes: ['auto_parallel']
+    output_topic: cmd_vel_bypass
+    lidar_topic: tfmini/range
+    sensor_timeout: 1.0
+    lidar_timeout: 0.5             # s sin lectura del lidar = no ve nada (sin retorno el nodo no publica)
+    frame_id: map                  # frame de la ruta (/follower/path)
+    base_frame: base_footprint
+    pose_timeout: 0.5
+
+    # Deteccion (sonares filtrados) y giro inicial a la izquierda
+    trigger_distance: 0.45         # m, sonar central (el gate frena a 0,30)
+    trigger_corner_distance: 0.35  # m, sonares de las esquinas
+    clear_distance: 0.60
+    front_block_distance: 0.35
+    corner_block_distance: 0.25
+    turn_speed: 0.5
+    max_turn_deg: 200.0
+
+    # Bordeo con el lidar
+    target_distance: 0.25          # m entre el costado derecho y el obstaculo
+    lidar_inset: 0.016
+    detect_distance: 0.8
+    lost_distance: 0.7
+    kp: 2.0
+    kd: 1.5
+    linear: 0.18
+    max_angular: 0.6
+    lidar_forward_offset: 0.108
+    round_linear: 0.12
+    round_radius: 0.40
+
+    # Vuelta a la ruta y limites
+    exit_progress: 0.30            # m de ruta mas alla del punto de encuentro
+    exit_window: 6.0
+    exit_tolerance: 0.12
+    min_travel: 0.6
+    max_travel: 15.0               # m: mas = se rinde (bypass_failed)
+    max_time_s: 120.0
+    edge_margin: 0.25              # m del borde del cerco: se rinde
+    cooldown_s: 3.0
+    fail_hold_s: 25.0

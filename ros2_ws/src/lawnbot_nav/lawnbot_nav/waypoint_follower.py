@@ -18,7 +18,7 @@ from rclpy.node import Node
 from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile,
                        ReliabilityPolicy)
 from rclpy.signals import SignalHandlerOptions
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 from tf2_ros import Buffer, TransformListener
 
 from lawnbot_nav.auto_start import (BLOCKED, START, TIMEOUT, AutoStart,
@@ -143,6 +143,10 @@ class WaypointFollower(Node):
         self.create_subscription(String, 'nav/active_mode', self.on_mode, LATCHED)
         self.create_subscription(Twist, 'cmd_vel_manual', self.on_manual, 10)
         self.create_subscription(Bool, 'estop', self.on_estop, 10)
+        # obstacle_bypass rodeando un obstaculo: el tiempo del rodeo no cuenta como falta de avance
+        self.bypass_t = None
+        self.create_subscription(Bool, 'bypass/active', self.on_bypass, 10)
+        self.create_subscription(Float32, 'bypass/rejoin', self.on_rejoin, 10)
 
         self.create_timer(1.0 / gp('rate_hz').value, self.tick)
         self.create_timer(1.0, self.log_status)
@@ -323,8 +327,20 @@ class WaypointFollower(Node):
                     f'auto-inicio bloqueado ({alert}): cerco {self.geofence_status}, '
                     f'dentro={self.geofence_inside}')
 
+    def on_rejoin(self, msg):
+        """El rodeo termino y el robot volvio a la ruta en la abscisa msg.data (m): saltar los waypoints que quedaron atras."""
+        pose = self.get_pose()
+        if pose is not None and self.core.skip_to(float(msg.data), pose, time.monotonic()):
+            self.get_logger().info(f'rodeo terminado: sigue desde el waypoint {self.core.k + 1}/{len(self.core.wps)}')
+
+    def on_bypass(self, msg):
+        if msg.data:
+            self.bypass_t = time.monotonic()
+
     def tick(self):
         now = time.monotonic()
+        if self.bypass_t is not None and now - self.bypass_t <= 0.5 and self.core.state == RUNNING:
+            self.core.hold_progress(now)
         self.anchor_pending_route()
         self.try_auto_start(now)
         if self.core.state == ERROR and now - self.last_alert_pub >= 1.0:

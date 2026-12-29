@@ -4,11 +4,11 @@ import time
 import cv2
 from flask import Flask, Response
 from ultralytics import YOLO
-from vision_core import Pipeline
+from vision_core import Pipeline, open_source
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", default="ncnn_640")
-ap.add_argument("--source", default="0")
+ap.add_argument("--source", default="/dev/camera")
 ap.add_argument("--imgsz", type=int, default=640)
 ap.add_argument("--conf", type=float, default=0.4)
 ap.add_argument("--min-grass", type=float, default=0.10)
@@ -22,8 +22,8 @@ def worker():
     model = YOLO(args.model, task="segment")
     print("Clases del modelo:", model.names)
     pipe = Pipeline(model, args.conf, args.imgsz, args.min_grass)
-    is_file = not args.source.isdigit()
-    cap = cv2.VideoCapture(args.source if is_file else int(args.source))
+    is_file = not (args.source.isdigit() or args.source.startswith("/dev/"))
+    cap = open_source(args.source)
     t0 = time.time()
     n = 0
     while True:

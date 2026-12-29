@@ -3,7 +3,7 @@ vision_node:
   ros__parameters:
     # Export NCNN de YOLOv8n-seg (model.ncnn.param/.bin + metadata.yaml), el del repo. Se lee con ncnn directo
     # (pip install ncnn), sin ultralytics ni torch.
-    model: /home/mow/lawn-mower-robot/vision/models/ncnn_320
+    model: /home/mow/mow_v2/vision/models/ncnn_320   # misma carpeta que lawnbot.service (~/mow_v2)
     imgsz: 320                               # debe coincidir con el export (se verifica contra metadata.yaml)
     conf: 0.4
     iou: 0.7                                 # NMS
@@ -16,10 +16,10 @@ vision_node:
     grass_class: pasto
 
     # Camara (Logitech Brio 100 por USB)
-    # Nombre fijo de la Brio (no cambia aunque pase de /dev/video0 a /dev/video1). Se abre con V4L2.
-    # Otra camara: ls /dev/v4l/by-id/ y usar la que termina en -video-index0. Tambien acepta un indice,
-    # /dev/videoN o la ruta de un video.
-    source: /dev/v4l/by-id/usb-046d_Brio_100_2442ZBN05H18-video-index0
+    # Nombre fijo de la Brio, de la regla udev docs/hardware/99-lawnbot-serial.rules (docs/setup_usb.md). No cambia
+    # aunque pase de /dev/video0 a /dev/video1. Se abre con V4L2. Si no existe: log, sin_camara y reintento (no se
+    # cae a otro /dev/videoN). Tambien acepta un indice, /dev/videoN o la ruta de un video (pruebas).
+    source: /dev/camera
     camera_width: 640
     camera_height: 480
     camera_fps: 15.0

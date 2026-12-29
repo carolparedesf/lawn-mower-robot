@@ -102,12 +102,12 @@ def source_kind(source: str) -> str:
 
 
 class Camera:
-    """Camara (indice, /dev/videoN, /dev/v4l/by-id/... o ruta de video) con cv2.VideoCapture.
+    """Camara (/dev/camera, indice, /dev/videoN, /dev/v4l/by-id/... o ruta de video) con cv2.VideoCapture.
 
-    Los dispositivos se abren SIEMPRE con el backend V4L2 y por su ruta real: el enlace de by-id se resuelve antes
-    (`os.path.realpath`), asi OpenCV nunca lo toma como un archivo de video. La ruta by-id es fija para esta camara
-    aunque cambie de /dev/video0 a /dev/video1; udev la borra al desconectarla, y eso se usa para detectar la
-    desconexion sin esperar el timeout de lectura.
+    Los dispositivos se abren SIEMPRE con el backend V4L2 y por su ruta real: el enlace (/dev/camera) se resuelve antes
+    (`os.path.realpath`), asi OpenCV nunca lo toma como un archivo de video. /dev/camera (regla udev) es fijo para
+    esta camara aunque cambie de /dev/video0 a /dev/video1; udev lo borra al desconectarla, y eso se usa para
+    detectar la desconexion sin esperar el timeout de lectura. Si no existe no se prueba ningun otro numero.
 
     Entre cuadro y cuadro pasa ~1 s: el driver guarda cuadros viejos en su cola. Con un solo buffer y un grab() de
     descarte antes del bueno, la imagen procesada es de ese momento y no de hace segundos."""
@@ -118,7 +118,7 @@ class Camera:
         self.source = str(source)
         self.kind = source_kind(self.source)
         if self.kind != 'index' and not os.path.exists(self.source):
-            raise CameraUnavailable(f'no existe {self.source}')
+            raise CameraUnavailable(f'no existe {self.source}: camara desconectada o regla udev sin instalar (docs/setup_usb.md)')
         if self.kind == 'index':
             self.cap = cv2.VideoCapture(int(self.source), cv2.CAP_V4L2)
             self.device = f'/dev/video{self.source}'
@@ -153,7 +153,7 @@ class Camera:
                 f'{self.cap.get(self.cv2.CAP_PROP_FPS):.0f} fps').strip()
 
     def present(self) -> bool:
-        """False si la ruta desaparecio (camara desconectada: udev borra el enlace de by-id)."""
+        """False si la ruta desaparecio (camara desconectada: udev borra el enlace /dev/camera)."""
         return self.kind == 'index' or os.path.exists(self.source)
 
     def read(self):

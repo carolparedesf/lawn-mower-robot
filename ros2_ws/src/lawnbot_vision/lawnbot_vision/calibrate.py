@@ -130,7 +130,7 @@ def main(argv=None):
 
     os.environ.setdefault('OMP_NUM_THREADS', '1')
     p = load_params(args.config)
-    source = args.source or str(p.get('source', '0'))
+    source = args.source or str(p.get('source', '/dev/camera'))
     model = args.model or p.get('model', '')
     classes = args.clases or list(p.get('obstacle_classes', ['arbol', 'planta', 'barrera', 'otro']))
     print(f'config: {args.config}')
@@ -151,7 +151,7 @@ def main(argv=None):
         print(f'\nERROR: no se pudo usar la camara {source}: {exc}\n'
               '  - ¿Esta corriendo vision_node (o nav.launch.py con vision:=true)? Pararlo: la camara no se\n'
               '    puede usar desde dos programas a la vez.\n'
-              '  - ¿Esta conectada? ls /dev/v4l/by-id/', file=sys.stderr)
+              '  - ¿Esta conectada y la regla udev instalada? ls -l /dev/camera (docs/setup_usb.md)', file=sys.stderr)
         return 1
     width, height = frame.shape[1], frame.shape[0]
     print(f'camara: {source} {camera.describe()}\n')

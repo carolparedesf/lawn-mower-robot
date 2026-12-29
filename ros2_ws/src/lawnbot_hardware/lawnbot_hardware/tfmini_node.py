@@ -24,7 +24,7 @@ class TFMiniNode(Node):
         self.declare_parameter('max_range', 12.0)  # metros
         self.declare_parameter('field_of_view', 0.04)  # rad (~2.3°)
         self.declare_parameter('min_strength', 100)  # descarta lecturas de señal débil
-        self.declare_parameter('publish_rate_hz', 5.0)  #(5Hz)
+        self.declare_parameter('publish_rate_hz', 10.0)  # 10 Hz: el sensor manda ~100 Hz; el bordeo con el lidar necesita mas que los 5 Hz de los sonares
 
         port = self.get_parameter('port').value
         baud = self.get_parameter('baud').value
@@ -65,7 +65,7 @@ class TFMiniNode(Node):
         if n > 0:
             self._buf.extend(self.ser.read(n))
 
-        # El sensor manda frames a ~100Hz pero publicamos a 5Hz (consistente con sonars),
+        # El sensor manda frames a ~100Hz pero publicamos a publish_rate_hz (10 Hz por defecto),
         # así que en cada ciclo puede haber varios frames acumulados en el buffer.
         # Nos quedamos solo con el más reciente para minimizar latencia; los anteriores
         # se descartan (ya están "viejos" para cuando llega el próximo ciclo del timer).

@@ -490,9 +490,10 @@ def run_random_and_perimeter():
                                       load('perimeter.yaml', 'perimeter'), load('safety_gate.yaml', 'safety_gate'))
     fence = [(0.5, 0.5), (9.5, 0.5), (9.5, 7.5), (0.5, 7.5)]
 
-    robot_node = make(FakeRobot, **dict(room, x=3.0, y=2.0))      # lejos de la franja del borde
+    # fake_ros no encadena TF: map -> odom (identidad en sim_world.launch.py) se colapsa publicando en map
+    robot_node = make(FakeRobot, **dict(room, x=3.0, y=2.0, frame_id='map'))      # lejos de la franja del borde
     rw = make(RandomWalk, **dict(rw_cfg, seed=5, edge_distance=1.0))
-    pm = make(Perimeter, **dict(pm_cfg, frame_id='map'))        # fake_robot publica map -> base_footprint (sim_room.yaml)
+    pm = make(Perimeter, **dict(pm_cfg, frame_id='map'))        # fake_robot publica map -> base_footprint (frame_id map arriba)
     gate = make(SafetyGate, **gate_cfg)
     nodes = (rw, pm)
     fake_tick, sensors_tick = robot_node.timer(0.02), robot_node.timer(0.2)
@@ -1213,7 +1214,8 @@ def run_potential_field():
           and mux_cfg['manual']['priority'] > 60, 'twist_mux: potential_field en 60, sobre waypoints (50) y bajo manual')
     check(pf_cfg['enabled'] is False and pf_cfg['use_vision'] is False, 'potential_field.yaml: apagado y sin vision por defecto')
 
-    robot_node = make(FakeRobot, **dict(room, x=3.0, y=2.0))
+    # fake_ros no encadena TF: map -> odom (identidad en sim_world.launch.py) se colapsa publicando en map
+    robot_node = make(FakeRobot, **dict(room, x=3.0, y=2.0, frame_id='map'))
     rw = make(RandomWalk, **dict(rw_cfg, seed=5, edge_distance=1.0))
     pf = make(PotentialField, **pf_cfg)
     gate = make(SafetyGate, **gate_cfg)
@@ -1547,7 +1549,7 @@ def run_vision():
     cfg = yaml.safe_load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'lawnbot_vision', 'config', 'vision.yaml')))
     cfg = cfg['vision_node']['ros__parameters']
     from lawnbot_vision.vision_logic import validate_calibration
-    check(validate_calibration(cfg['calib_y'], cfg['calib_d']) is None and cfg['source'].startswith('/dev/v4l/by-id/')
+    check(validate_calibration(cfg['calib_y'], cfg['calib_d']) is None and cfg['source'] == '/dev/camera'
           and cfg['stale_s'] > 1.0 / cfg['process_rate_hz'],
           'vision.yaml: calibracion valida, camara por nombre fijo y stale_s mayor que el periodo de inferencia')
 
@@ -1961,6 +1963,7 @@ def run_sonar_prefix():
     print('\n[16] consumidores de sonares: leen sonar_filtered/* con sonar_topic_prefix (y sonar/* por defecto)')
     import yaml
     from lawnbot_nav.coverage_map import CoverageMap
+    from lawnbot_nav.obstacle_bypass import ObstacleBypass
     from lawnbot_nav.perimeter import Perimeter
     from lawnbot_nav.potential_field import PotentialField
     from lawnbot_nav.random_walk import RandomWalk
@@ -1968,7 +1971,7 @@ def run_sonar_prefix():
     cfg_dir = os.path.join(os.path.dirname(HERE), 'config')
     load = lambda f, k: yaml.safe_load(open(os.path.join(cfg_dir, f)))[k]['ros__parameters']   # noqa: E731
     nodes = (('safety_gate', SafetyGate), ('random_walk', RandomWalk), ('perimeter', Perimeter),
-             ('coverage_map', CoverageMap), ('potential_field', PotentialField))
+             ('coverage_map', CoverageMap), ('potential_field', PotentialField), ('obstacle_bypass', ObstacleBypass))
     lazy = {'random_walk': 'auto_random', 'perimeter': 'auto_perimeter', 'potential_field': 'auto_random'}
     for name, cls in nodes:
         base = load(f'{name}.yaml', name)
@@ -1993,7 +1996,7 @@ def run_sonar_prefix():
     check('sonar/left' in own.subs and 'sonar_filtered/center' in own.subs, 'safety_gate: un topic propio de un sonar tiene prioridad sobre el prefijo')
     launch = open(os.path.join(os.path.dirname(HERE), 'launch', 'nav.launch.py')).read()
     check("DeclareLaunchArgument('use_sonar_filter', default_value='true')" in launch, 'nav.launch.py: use_sonar_filter por defecto true')
-    check(launch.count('sonar_prefix, use_sim_time') == 5 and "executable='sonar_filter'" in launch, '   y el prefijo llega a los cinco consumidores')
+    check(launch.count('sonar_prefix, use_sim_time') == 6 and "executable='sonar_filter'" in launch, '   y el prefijo llega a los seis consumidores')
 
 
 def run_gate_hysteresis():

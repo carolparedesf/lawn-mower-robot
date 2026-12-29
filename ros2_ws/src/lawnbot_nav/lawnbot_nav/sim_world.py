@@ -368,6 +368,16 @@ class SimWorld:
         yaw_offsets = yaw_offsets or {}
         return {n: self.sonar_range(pose, n, yaw_offsets.get(n, 0.0)) for n in SONAR_MOUNTS}
 
+    def lidar_range(self, pose) -> Optional[float]:
+        """Lidar de un haz del costado (TF-Mini): distancia al primer obstaculo, o None sin retorno (el nodo real no
+        publica las lecturas de senal debil, que es lo que pasa sin nada dentro del alcance)."""
+        origin = _to_world(pose, *geo.LIDAR_MOUNT)
+        base = pose[2] + math.radians(geo.LIDAR_YAW_DEG)
+        hit = min(self.ray(origin, base + k * geo.LIDAR_FOV / 2.0, geo.LIDAR_MAX_RANGE) for k in (-1, 0, 1))
+        if hit >= geo.LIDAR_MAX_RANGE:
+            return None
+        return max(geo.LIDAR_MIN_RANGE, hit)
+
     def bumpers(self, pose) -> Dict[str, bool]:
         """Cada bumper cubre una zona del borde del cuerpo (no un solo punto)."""
         out = {}

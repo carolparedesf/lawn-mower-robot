@@ -144,6 +144,31 @@ class WaypointFollowerCore:
         self.seg_start = (pose.x, pose.y)
         return True
 
+    def skip_to(self, s: float, pose: Pose, now: float) -> bool:
+        """Salta al primer waypoint mas alla de la abscisa `s` (metros a lo largo de la ruta desde el primer punto).
+
+        Lo usa el rodeo de obstaculos: al volver a la ruta del otro lado, los waypoints que quedaron atras (o detras del
+        obstaculo) no se visitan. Nunca retrocede. El tramo en curso arranca desde la pose actual. True si cambio algo."""
+        if self.state != RUNNING or not self.wps:
+            return False
+        acc, k = 0.0, len(self.wps)
+        for i in range(1, len(self.wps)):
+            acc += math.dist(self.wps[i - 1], self.wps[i])
+            if acc > s + 1e-6:
+                k = i
+                break
+        if k >= len(self.wps) and not self.p.loop:      # lo que quedaba de la ruta estaba tapado: termina
+            self.state = DONE
+            self.reason = 'completed'
+            return True
+        if k <= self.k or k >= len(self.wps):
+            return False
+        self.k = k
+        self.seg_start = (pose.x, pose.y)
+        self.rotating = False
+        self._reset_progress(now)
+        return True
+
     def clear_route(self) -> None:
         """Borra la ruta recibida; si estaba navegando pasa a IDLE (el nodo publica cero)."""
         self.route = None
@@ -283,6 +308,10 @@ class WaypointFollowerCore:
         return (proj[0] + abx / length * self.p.lookahead_distance,
                 proj[1] + aby / length * self.p.lookahead_distance)
 
+    def hold_progress(self, now: float) -> None:
+        """Otro nodo maneja el robot a proposito (rodeo de un obstaculo): ese tiempo no cuenta como falta de avance."""
+        self._reset_progress(now)
+
     def _reset_progress(self, now: float) -> None:
         self.phase = None
         self.best_dist = math.inf
@@ -290,13 +319,14 @@ class WaypointFollowerCore:
         self.progress_t = now
 
     def _track_progress(self, phase, d_goal, abs_alpha, now) -> None:
-        """Avanzar = acercarse al waypoint (al conducir) o reducir el error de rumbo (al girar)."""
-        if phase != self.phase:
-            self.phase = phase
-            self.best_dist = d_goal
-            self.best_alpha = abs_alpha
-            self.progress_t = now
-        elif phase == 'drive':
+        """Avanzar = acercarse al waypoint (al conducir) o reducir el error de rumbo (al girar).
+
+        Cambiar de fase (drive <-> rotate) NO cuenta como avance, y los mejores valores se conservan entre fases (solo
+        se reinician al pasar de waypoint): si algo empuja al robot fuera del rumbo una y otra vez (p. ej. potential_field
+        frente a un obstaculo sobre la ruta) el seguidor oscilaba entre las dos fases para siempre sin llegar a
+        no_progress."""
+        self.phase = phase
+        if phase == 'drive':
             if d_goal < self.best_dist - self.p.progress_distance_eps:
                 self.best_dist = d_goal
                 self.progress_t = now

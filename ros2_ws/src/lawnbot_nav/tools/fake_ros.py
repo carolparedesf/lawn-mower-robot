@@ -140,7 +140,7 @@ class Imu:
 
 
 class Range:
-    ULTRASOUND = 0
+    ULTRASOUND, INFRARED = 0, 1
 
     def __init__(self, range_m=1.5):
         self.header = Header()

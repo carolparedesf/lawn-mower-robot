@@ -8,7 +8,7 @@
 # El cerco de la app se alinea con este mundo con tools/datum_from_fence.py --world field (calcula datum_lat/datum_lng).
 fake_robot:
   ros__parameters:
-    frame_id: map
+    frame_id: odom                 # odom -> base_footprint, como ekf_local; sim_world.launch.py agrega map -> odom fijo
     cmd_topic: cmd_vel             # pasa por twist_mux y safety_gate (nav.launch.py)
     publish_sensors: true
     publish_markers: true          # para RViz (config/sim.rviz). Solo simulacion

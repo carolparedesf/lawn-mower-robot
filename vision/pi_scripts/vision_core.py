@@ -1,3 +1,6 @@
+import os
+import sys
+
 import cv2
 import numpy as np
 from collections import deque
@@ -10,6 +13,24 @@ COLORS = {
 }
 OBSTACLE_CLASSES = ("arbol", "planta", "barrera", "otro")
 ALIAS = {"potted plant": "planta", "chair": "barrera", "person": "otro", "couch": "barrera"}
+
+def open_source(source):
+    """Abre la camara (/dev/camera, /dev/videoN o un indice) con V4L2, o un archivo de video.
+    Si el dispositivo no existe o no abre, lo dice y termina: no prueba otro /dev/videoN."""
+    source = str(source)
+    if source.isdigit():
+        cap = cv2.VideoCapture(int(source), cv2.CAP_V4L2)
+        what = f"/dev/video{source}"
+    elif source.startswith("/dev/"):
+        if not os.path.exists(source):
+            sys.exit(f"ERROR: no existe {source}: camara desconectada o regla udev sin instalar (docs/setup_usb.md)")
+        what = os.path.realpath(source)
+        cap = cv2.VideoCapture(what, cv2.CAP_V4L2)
+    else:
+        return cv2.VideoCapture(source)           # video
+    if not cap.isOpened():
+        sys.exit(f"ERROR: no se pudo abrir {source} ({what}) con V4L2")
+    return cap
 
 def base_point(pts):
     ys = pts[:, 1]

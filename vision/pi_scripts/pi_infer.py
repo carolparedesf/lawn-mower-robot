@@ -4,10 +4,11 @@ from collections import deque
 import cv2
 import numpy as np
 from ultralytics import YOLO
+from vision_core import open_source
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", default="ncnn_640")
-ap.add_argument("--source", default="0", help="0 = camara, o ruta a un video")
+ap.add_argument("--source", default="/dev/camera", help="/dev/camera (la Brio, regla udev), un indice, /dev/videoN o ruta a un video")
 ap.add_argument("--imgsz", type=int, default=640, help="debe coincidir con el export")
 ap.add_argument("--conf", type=float, default=0.4)
 ap.add_argument("--min-grass", type=float, default=0.10)
@@ -30,8 +31,7 @@ def centroid(pts):
 model = YOLO(args.model, task="segment")
 print("Clases del modelo:", model.names)   # comparar con data.yaml
 
-src = int(args.source) if args.source.isdigit() else args.source
-cap = cv2.VideoCapture(src)
+cap = open_source(args.source)
 writer = None
 hist = deque(maxlen=7)
 t0 = time.time()

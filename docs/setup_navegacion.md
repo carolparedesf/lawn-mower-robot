@@ -62,6 +62,9 @@ sudo apt install ros-humble-twist-mux
 cd ~/ws_new && colcon build --packages-select lawnbot_nav
 ```
 
+Para ver los modos automáticos en simulación (con video estilo RViz sin ROS, o el RViz real grabado a MP4): ver
+[simulacion_modos.md](simulacion_modos.md).
+
 ## Lanzar
 
 ```bash
@@ -413,7 +416,7 @@ Sigue una pared o borde físico (`side: right|left`) **por contacto con el bumpe
 - **Esquina por falta de progreso:** `stalled_contacts` (3) contactos laterales seguidos con menos de `stalled_progress_distance` (0,15 m) de avance entre uno y otro se tratan como
   contacto frontal: retroceso y giro de `front_contact_turn_angle_deg` (45°). Así la esquina se detecta aunque el chasis no presione ningún bumper frontal. `stalled_contacts: 0` lo apaga.
   El avance se mide con la **pose real**: distancia entre las posiciones del robot en dos contactos laterales consecutivos, con la TF `frame_id → base_frame` (`perimeter.yaml`:
-  `odom → base_footprint` en el robot; con `fake_robot` y `sim_room.yaml`, que publica `map → base_footprint`, hay que arrancar `perimeter` con `frame_id: map`). Un robot que empuja
+  `odom → base_footprint` en el robot y también en la simulación: `sim_world.launch.py` publica `map → odom` fijo y `fake_robot` `odom → base_footprint`). Un robot que empuja
   contra la pared sin moverse, que el `safety_gate` frena o que patina da ~0 m aunque se le ordene `v > 0`. **Respaldo:** si la TF falta (o es más vieja que `pose_timeout`, 0,5 s) usa
   el avance neto ordenado (avance menos retroceso, integrando `v·dt`), que **no detecta** un robot trabado; el log avisa una vez por activación (`sin TF odom -> base_footprint: ...`).
   El primer contacto tras activar no tiene contacto previo con que comparar y también usa el respaldo. Ejemplo típico del ciclo toque–retroceso 0,10 m–giro 15° en una esquina sin
@@ -483,6 +486,11 @@ en `perimeter` es el `side_sonar_angle_deg` de antes), y de ahí sale el yaw de 
    | `room` | `config/sim_room.yaml` | cuarto de 10 × 8 m con un bloque y un obstáculo circular | (2, 1) |
    | `field` | `config/sim_field.yaml` | campo abierto de 30 × 30 m con 3 obstáculos chicos (radios 0,25–0,4 m), un borde exterior lejano a 5 m (de −5 a 35 en x e y) para que el robot no se escape y dos barreras para probar `auto_perimeter`: una **pared recta de 12 m** en x = 19 (de y = 9 a 21, 4 m al este del arranque) y una **barrera en L de 3 × 3 m** con la esquina en (9, 13) y brazos hasta (9, 16) y (12, 13). Desde el arranque (mirando al este) el perimetral encuentra la pared recta; para la L arrancar `fake_robot` en (15, 15) con `yaw: 3.14159` (mira al oeste) | (15, 15), el centro |
 
+   **TF en la simulación:** el árbol es el del robot real, `map → odom → base_footprint`. `sim_world.launch.py` publica `map → odom` **fijo (identidad)** con
+   `static_transform_publisher`, en lugar de `ekf_global` + GPS, y `fake_robot` publica `odom → base_footprint` (`frame_id: odom` en `sim_<world>.yaml`). Sin `odom`,
+   `waypoint_follower config:=map` (que sigue en `odom` la ruta de `map`) no anclaba la ruta ni veía la pose y `auto_parallel` terminaba en `auto-inicio cancelado: se agoto la espera`;
+   `perimeter` y `potential_field` tampoco tenían la TF para medir el avance. No correr `ekf_local` ni `ekf_global` a la vez.
+
    Un `world` desconocido hace fallar el launch con un mensaje claro. Los dos usan la misma huella del chasis y las mismas esquinas de arriba.
 
    **Probar la app con un cerco dibujado a escala real.** Dibujá el cerco en la app (queda en `~/.ros/lawnbot_geofence.json`, en lat/lon) y alinealo con el mundo con
@@ -516,10 +524,10 @@ en `perimeter` es el `side_sonar_angle_deg` de antes), y de ahí sale el yaw de 
    ros2 launch lawnbot_nav sim_world.launch.py        # fake_robot (y, aparte, nav.launch.py)
    rviz2 -d $(ros2 pkg prefix lawnbot_nav)/share/lawnbot_nav/config/sim.rviz     # o: rviz2 -d ros2_ws/src/lawnbot_nav/config/sim.rviz
    ```
-   `sim.rviz` abre con *Fixed Frame* `map` (el `frame_id` de `fake_robot` en `sim_room.yaml`) y estos displays:
+   `sim.rviz` abre con *Fixed Frame* `map` y estos displays:
    | Topic | Tipo | Qué muestra |
    |---|---|---|
-   | TF | — | `map → base_footprint` |
+   | TF | — | `map → odom` (fijo, de `sim_world.launch.py`) y `odom → base_footprint` (`fake_robot`) |
    | `/sim/markers` | `MarkerArray`, ~1 Hz, `transient_local` | paredes y obstáculos de `sim_room.yaml`; la huella del robot con las esquinas redondeadas (`corner_radius`, en `base_footprint`, así sigue al robot); cada bumper como un segmento, **verde libre y rojo presionado** (al cambiar un bumper se republica enseguida, sin esperar el segundo) |
    | `/sim/path` | `nav_msgs/Path`, ~1 Hz, `transient_local` | rastro del robot: las últimas `path_max_poses` (2000) poses, una cada `path_min_step` (2 cm) o `path_min_yaw` (0,087 rad) |
    | `/geofence/polygon`, `/coverage/markers` | `PolygonStamped`, `MarkerArray` | el cerco y la ruta de cobertura (`nav.launch.py` + `coverage_parallel`) |
@@ -582,7 +590,7 @@ queda alimentado y apagado). Nunca se publica más que `max_duty` del motor.
   ese cociente (un motor de 12 V con el pack a 25,2 V no pasa de 0,48). **Dato que falta: tensión nominal de cada motor.**
 - **`force_cut`:** `/blade/force_cut` anula **solo** la condición de pasto de la cuchilla (también si el dato de pasto falta o está viejo). **Nunca** anula el pedido,
   el cerco, el levantado, el volcado, el estop, el límite de pasadas ni la vigencia de los demás datos; no cambia nada del trimmer.
-- **`grass_present`:** la cámara no está calibrada y nadie publica `/vision/grass_present`; sin dato la cuchilla **no enciende** (el trimmer sí, si el resto se cumple).
+- **`grass_present`:** lo publica `vision_node`, que solo corre con `vision:=true` (en `robot.launch.py` y `nav.launch.py` viene apagado). Sin ese dato la cuchilla **no enciende** (el trimmer sí, si el resto se cumple).
   `vision_stub` (`use_vision_stub:=true` en `nav.launch.py`) publica `grass_present: false` y obstáculos vacíos. **`grass_present: true` solo con el argumento explícito del launch**
   `vision_stub_grass_present:=true` (apagado por defecto; pruebas de banco con los motores desconectados) y mientras esté activo el log advierte cada 10 s que no hay detección real.
 
@@ -658,15 +666,43 @@ ros2 launch lawnbot_vision vision.launch.py
 ros2 topic echo /vision/status        # ok pasto=0.31 obstaculos=2 | sin_datos | SIN_CALIBRAR
 ```
 
-- **`/vision/grass_present`** (Bool, 5 Hz): hay pasto si la máscara de `pasto` ocupa ≥ `min_grass` (10 %) de la imagen en la mayoría de los últimos `grass_window` (7) cuadros. Es "hay pasto en alguna parte del cuadro", **no** "hay pasto bajo la cuchilla". `blade_controller` lo exige vigente (1 s).
+- **`/vision/grass_present`** (Bool, `publish_rate_hz` 2 Hz con el último resultado; el modelo corre a `process_rate_hz` 1 Hz): hay pasto si la máscara de `pasto` ocupa ≥ `min_grass` (10 %) de la imagen en la mayoría de los últimos `grass_window` (3) cuadros. Es "hay pasto en alguna parte del cuadro", **no** "hay pasto bajo la cuchilla". `blade_controller` lo exige vigente (1 s).
 - **`/vision/obstacles`** (`PoseArray`, frame `base_footprint`, x adelante, y izquierda): un punto por máscara de `arbol`, `planta`, `barrera` u `otro`, en su punto de apoyo (fila más baja). Distancia por interpolación de `calib_y` / `calib_d`; ángulo por columna y `fov_h_deg`; luego el montaje de la cámara (`cam_x`, `cam_y`, `cam_yaw_deg`).
   Un objeto más lejos que el punto más lejano calibrado **no se publica** (no se sabe cuánto); más cerca que el más cercano se toma a esa distancia mínima. Lo consumen `coverage_map` y `potential_field` (con `use_vision: true`).
-- **Falla segura:** sin cámara, sin modelo, con un cuadro fallido o con un resultado de más de `stale_s` (1 s) publica `grass_present=false` y obstáculos vacíos (la cuchilla se apaga). Al cerrarse hace lo mismo. Si no puede abrir el modelo o la cámara lo dice en el log y sigue publicando "sin datos".
-- **`calibrated: false` por defecto:** mientras sea `false`, `/vision/obstacles` sale **vacío** (las distancias de ejemplo no son reales) y el log avisa. Para activarlo: correr `calibrar.py`, copiar `CALIB_Y` / `CALIB_D` a `calib_y` / `calib_d` (con decimales: `300.0`), medir el campo de visión y el montaje de la cámara (el URDF no la tiene), y poner `calibrated: true`.
+- **Falla segura:** sin cámara, sin modelo, con un cuadro fallido o con un resultado de más de `stale_s` (2,5 s) publica `grass_present=false` y obstáculos vacíos (la cuchilla se apaga). Al cerrarse hace lo mismo. Si no puede abrir el modelo o la cámara lo dice en el log y sigue publicando "sin datos".
+- **Calibración:** `vision.yaml` ya tiene la tabla medida en la Pi con la Brio 100 a 640×480 (`calibrated: true`). Si se mueve la cámara o cambia la resolución, volver a medir con `ros2 run lawnbot_vision calibrar`, copiar `calib_y` / `calib_d` (con decimales: `300.0`) y revisar el montaje (`cam_x`, `cam_y`, `cam_yaw_deg`). Con `calibrated: false`, `/vision/obstacles` sale **vacío** y el log avisa.
   Una tabla inválida (`calib_y` no creciente, `calib_d` no decreciente) impide arrancar el nodo.
-- **En la Pi:** `ultralytics` y `opencv` se instalan con pip, no con rosdep; el nodo corre con el Python donde estén instalados (probar `python3 -c "import ultralytics, cv2"` con el entorno de ROS cargado). `max_fps: 5.0` es un tope inicial: medir el consumo de CPU junto al resto de los nodos.
+- **En la Pi:** el modelo es el export NCNN de 320 px del repo (`vision/models/ncnn_320`, ruta en `model`) y se lee con `ncnn` directo, sin `ultralytics` ni `torch`. `ncnn`, `opencv` y `numpy` se instalan con pip, no con rosdep (probar `python3 -c "import ncnn, cv2, numpy"` con el entorno de ROS cargado). El nodo no pasa de 2 Hz: medir el consumo de CPU junto al resto de los nodos.
   La cámara la abre un solo proceso: **no** correr `pi_stream.py` a la vez.
 - Pruebas sin ROS: `cd ros2_ws/src/lawnbot_vision && PYTHONPATH=. python3 test/test_vision_logic.py` y el escenario [14] de `tools/node_scenarios.py`. `colcon build --packages-select lawnbot_vision`.
+
+## Lidar del costado: perímetro a distancia y rodeo de obstáculos
+
+El TF-Mini Plus (`lawnbot_hardware/tfmini_node`, `/tfmini/range`) está en el costado derecho mirando a la derecha
+(`Lidar_Link`, yaw −90°, 1,6 cm adentro del costado). Un solo haz, así que mide la separación lateral de forma directa.
+Sin retorno (nada dentro del alcance o señal débil) el nodo no publica: los consumidores lo toman como "no ve nada".
+
+**perimeter con lidar** (`use_lidar: true` en `config/perimeter.yaml`, solo con `side: right`; **apagado por defecto** hasta probarlo en el robot real, la simulación sin ROS lo enciende): sigue la pared a
+`lidar_target_distance` (0,25 m entre el costado y la pared) con un PD sobre la distancia del lidar, sin golpearla. Al
+perder la pared sigue derecho `lidar_forward_offset + outer_corner_extra` y dobla la esquina exterior en arco; el sonar
+central anticipa las esquinas interiores y los bumpers quedan de respaldo. Con `use_lidar: false` vuelve el modo por
+bumper. En la simulación (cuarto de 10 × 8 m) da la vuelta completa sin tocar la pared (`test/test_lidar_nav.py`).
+
+**obstacle_bypass** (`config/obstacle_bypass.yaml`, `/cmd_vel_bypass`, twist_mux prioridad 65): en `auto_parallel`, si
+los sonares delanteros ven algo sobre la ruta, gira a la izquierda hasta tener el obstáculo a la derecha, lo bordea con
+el lidar a `target_distance` y vuelve a la línea del otro lado (algoritmo "bug2": sale al cruzar la ruta al menos
+`exit_progress` más adelante). Publica `/bypass/rejoin` y el seguidor salta los waypoints que quedaron atrás; mientras
+rodea publica `/bypass/active` y el seguidor no cuenta ese tiempo como falta de avance. Se rinde (`bypass_failed`) si
+recorre más de `max_travel`, tarda más de `max_time_s` o se acerca al borde del cerco. **Apagado por defecto** hasta
+probarlo en el robot: `ros2 topic pub --once /bypass/enable std_msgs/msg/Bool "{data: true}"` o `enabled: true`. Con
+el rodeo encendido conviene `potential_field` apagado.
+
+Seguidor: cambiar entre conducir y girar en el lugar ya **no** cuenta como avance (antes, un obstáculo sobre la ruta con
+`potential_field` dejaba al robot oscilando para siempre sin llegar a `no_progress`).
+
+Pendiente en el robot: el `tfmini_node` publica a 10 Hz (`publish_rate_hz`; el sensor manda ~100 Hz y el nodo se queda con
+la lectura más nueva). Verificar el signo y la distancia real con `ros2 topic echo /tfmini/range`
+poniendo una caja a 25 cm del costado derecho.
 
 ## Bloque D: evasión por campo de potencial (`potential_field`)
 

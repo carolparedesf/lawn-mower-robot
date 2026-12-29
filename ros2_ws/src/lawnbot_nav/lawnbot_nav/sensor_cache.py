@@ -24,6 +24,11 @@ class SensorCache:
         value = entry[0]
         return None if math.isnan(value) else value
 
+    def stamp(self, name: str) -> Optional[float]:
+        """Hora de la ultima lectura, o None si nunca llego."""
+        entry = self._data.get(name)
+        return None if entry is None else entry[1]
+
     def fresh(self, names: Iterable[str], now: float, timeout: float) -> bool:
         return all(self.get(n, now, timeout) is not None for n in names)
 

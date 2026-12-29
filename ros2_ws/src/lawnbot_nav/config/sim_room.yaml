@@ -2,7 +2,7 @@
 # Uso: ros2 launch lawnbot_nav sim_world.launch.py   (NO correr ekf_local ni la odometria real a la vez)
 fake_robot:
   ros__parameters:
-    frame_id: map
+    frame_id: odom                 # odom -> base_footprint, como ekf_local; sim_world.launch.py agrega map -> odom fijo
     cmd_topic: cmd_vel             # pasa por twist_mux y safety_gate (nav.launch.py)
     publish_sensors: true
     # Para RViz (config/sim.rviz): /sim/markers y /sim/path. Solo simulacion

@@ -1,4 +1,4 @@
-# Nombres fijos para los puertos serie USB de la Raspberry Pi del robot.
+# Nombres fijos para los dispositivos USB (puertos serie y camara) de la Raspberry Pi del robot.
 # Instalar en la Pi: ver docs/setup_usb.md
 #
 # ESP32 (micro-ROS): CH340, 1a86:7523 -> /dev/esp32
@@ -6,3 +6,7 @@ SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}==
 
 # TF-Mini Plus: adaptador CP2102, 10c4:ea60 -> /dev/tfmini
 SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="tfmini"
+
+# Camara Logitech Brio 100 (UVC, 046d:094c, serie 2442ZBN05H18) -> /dev/camera
+# Cada camara USB crea dos nodos /dev/videoN: index 0 es la imagen, index 1 son metadatos (no sirve para capturar).
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="094c", ATTRS{serial}=="2442ZBN05H18", ATTR{index}=="0", SYMLINK+="camera"

@@ -56,6 +56,8 @@ class Perimeter(Node):
         d('seed', -1)                          # -1: semilla al azar; otro valor: reproducible (giros hacia el interior del cerco)
         d('corner_sonar_angle_deg', CORNER_SONAR_ANGLE_DEG)   # config/robot_geometry.yaml: es el side_sonar_angle_deg de PerimeterParams
         d('geofence_frame_id', 'map')          # frame del cerco, para girar hacia su centroide en la busqueda inicial
+        d('lidar_topic', 'tfmini/range')       # TF-Mini del costado derecho (use_lidar)
+        d('lidar_timeout', 0.5)                # s: lectura mas vieja = sin pared a la vista (sin retorno no se publica)
         defaults = PerimeterParams()
         for field in PARAM_FIELDS:
             if field != 'side_sonar_angle_deg':                # sale de corner_sonar_angle_deg
@@ -73,6 +75,9 @@ class Perimeter(Node):
                 f'use_side_sonar con corner_sonar_angle_deg={params.side_sonar_angle_deg} (minimo 20): '
                 'se ignora el sonar lateral y se sigue por bumper')
         self.sensor_timeout = gp('sensor_timeout').value
+        self.lidar_timeout = gp('lidar_timeout').value
+        if params.use_lidar and not self.core.lidar_enabled:
+            self.get_logger().warn('use_lidar con side: left: el lidar esta a la derecha, se ignora')
         self.frame_id = gp('frame_id').value
         self.base_frame = gp('base_frame').value
         self.pose_timeout = gp('pose_timeout').value
@@ -99,6 +104,8 @@ class Perimeter(Node):
                     qos_profile_sensor_data) for s in SONARS]
         fast += [Sub(Bool, name, lambda m, n=name: self.on_bumper(n, m), qos_profile_sensor_data)
                  for name in BUMPER_FRONT + ('bumper/B3_left', 'bumper/B4_right', BUMPER_BACK)]
+        if self.core.lidar_enabled:            # opcional: sin retorno el nodo del lidar no publica
+            fast.append(Sub(Range, gp('lidar_topic').value, self.on_lidar, qos_profile_sensor_data, required=False))
         # opcional: perimeter funciona sin cerco (sin geofence_node no espera por este dato)
         fast.append(Sub(Float32, 'geofence/distance_to_edge', self.on_edge, 10, required=False))
         self.res = ActiveResources(
@@ -110,10 +117,14 @@ class Perimeter(Node):
         self.create_subscription(String, 'nav/active_mode', self.on_mode, LATCHED)
         self.get_logger().info(
             f'perimeter listo (modo {MODE}, pared a la {params.side}, sonar lateral a '
-            f'{params.side_sonar_angle_deg} grados)')
+            f'{params.side_sonar_angle_deg} grados, lidar {"si" if self.core.lidar_enabled else "no"})')
 
     def on_sonar(self, name, msg):
         self.cache.set(f'sonar/{name}', msg.range, time.monotonic())
+
+    def on_lidar(self, msg):
+        if math.isfinite(msg.range) and msg.range > 0.0:
+            self.cache.set('lidar', msg.range, time.monotonic())
 
     def on_bumper(self, name, msg):
         self.cache.set(name, 1.0 if msg.data else 0.0, time.monotonic())
@@ -160,6 +171,8 @@ class Perimeter(Node):
         return PerimeterInputs(
             sensors_ok=sonar_ok and self.cache.fresh(BUMPER_FRONT, now, t),
             side_range=self.cache.get(self.side_sonar, now, t) if use_sonar else None,
+            lidar_range=self.cache.get('lidar', now, self.lidar_timeout),
+            lidar_stamp=self.cache.stamp('lidar'),
             center_range=self.cache.get('sonar/center', now, t),
             side_bumper=self.cache.pressed(self.side_bumper, now, t),
             front_bumper=self.cache.pressed(BUMPER_FRONT, now, t),
